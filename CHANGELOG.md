@@ -25,6 +25,9 @@
   switch to. After the tag the merged local branch is deleted (`git branch -d`). With every open milestone in
   another branch a run without a title lists them instead of picking one. `release.mjs status` reports the
   current branch, the milestone's branch and `branchState`.
+- `release.mjs` keeps the draft of a release after the tag push. GitHub renames the tag of a draft to
+  `untagged-…` once the tag arrives; the draft is now found by its name, so `status` reports it, `publish`
+  publishes it under the release tag, and a second `draft` rewrites it instead of creating another one.
 
 ## 2.3.0 — 2026-11-08
 

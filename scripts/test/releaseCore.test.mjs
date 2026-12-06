@@ -2,8 +2,8 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
     buildPushArgs, buildReleaseApiArgs, explainPushFailure, findRelease, findRemoteTag, getBranchState,
-    getPreviousTag, getPublishRefusal, getPushRefusal, getReleaseState, getTagName, isBranchName, isTagName,
-    pickReleaseMilestone, PUSH_TOKEN_VARIABLE,
+    getDraftPayload, getPreviousTag, getPublishPayload, getPublishRefusal, getPushRefusal, getReleaseState, getTagName,
+    isBranchName, isTagName, pickReleaseMilestone, PUSH_TOKEN_VARIABLE,
 } from "../releaseCore.mjs";
 
 const REPO = "owner/name";
@@ -116,6 +116,57 @@ describe("findRelease / getReleaseState / findRemoteTag", () => {
         assert.equal(findRemoteTag(refs, "v1.2.0"), "aaa");
         assert.equal(findRemoteTag(refs.slice(1), "v1.2.0"), null);
         assert.equal(findRemoteTag([], "v1.2.0"), null);
+    });
+
+    const unlinked = (id, extra = {}) => ({
+        id, tag_name: `untagged-${id}`, name: "v1.3.0", draft: true, created_at: "2026-01-01T00:00:00Z", ...extra,
+    });
+
+    test("4. a draft that lost its tag is found by its name", () => {
+        assert.equal(findRelease([...releases, unlinked(3)], "v1.3.0").id, 3);
+        assert.equal(findRelease([...releases, unlinked(3)], "v1.4.0"), null);
+    });
+
+    test("5. the exact tag wins over the name", () => {
+        const exact = { id: 4, tag_name: "v1.3.0", name: "anything", draft: true };
+        assert.equal(findRelease([unlinked(3), exact], "v1.3.0").id, 4);
+        assert.equal(findRelease([unlinked(3), { ...exact, draft: false }], "v1.3.0").id, 4);
+    });
+
+    test("6. a published release is never matched by name", () => {
+        assert.equal(findRelease([unlinked(3, { draft: false })], "v1.3.0"), null);
+        assert.equal(findRelease([{ id: 5, tag_name: "v1.2.9", name: "v1.3.0", draft: false }], "v1.3.0"), null);
+    });
+
+    test("7. a draft of another tag is not matched by name", () => {
+        assert.equal(findRelease([{ id: 6, tag_name: "v1.2.9", name: "v1.3.0", draft: true }], "v1.3.0"), null);
+        assert.equal(findRelease([unlinked(3, { name: null })], "v1.3.0"), null);
+    });
+
+    test("8. several drafts that lost the tag → the newest, then the highest id", () => {
+        const older = unlinked(9, { created_at: "2026-01-01T00:00:00Z" });
+        const newer = unlinked(7, { created_at: "2026-02-01T00:00:00Z" });
+        assert.equal(findRelease([older, newer], "v1.3.0").id, 7);
+        assert.equal(findRelease([newer, older], "v1.3.0").id, 7);
+        assert.equal(findRelease([unlinked(7), unlinked(9), unlinked(8)], "v1.3.0").id, 9);
+    });
+
+    test("9. the list is left as it was", () => {
+        const list = [unlinked(7), unlinked(9)];
+        findRelease(list, "v1.3.0");
+        assert.deepEqual(list.map((release) => release.id), [7, 9]);
+    });
+});
+
+describe("getDraftPayload / getPublishPayload", () => {
+    test("1. a draft is named by its tag and carries the tag, new or rewritten", () => {
+        assert.deepEqual(getDraftPayload("v1.3.0", "notes"), {
+            tag_name: "v1.3.0", name: "v1.3.0", body: "notes", draft: true,
+        });
+    });
+
+    test("2. publish restores the tag", () => {
+        assert.deepEqual(getPublishPayload("v1.3.0"), { tag_name: "v1.3.0", draft: false });
     });
 });
 

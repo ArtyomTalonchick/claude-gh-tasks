@@ -232,7 +232,9 @@ the «ok». `auto` → no wait: the message becomes part of the report.
 
 With `githubRelease`:
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/release.mjs" draft --project "${CLAUDE_PROJECT_DIR}" --title <title> --file <notes>`.
-It creates the draft, or rewrites the notes of an existing one; a draft needs no tag on GitHub.
+It creates the draft, or rewrites the notes of an existing one; a draft needs no tag on GitHub. The draft is named
+by the tag, and the script finds it by that name after the tag push, when GitHub shows it as `untagged-…`: never
+create a second draft or rename one by hand.
 
 ## 8. Ship
 

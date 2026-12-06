@@ -17,7 +17,9 @@
  *
  * draft creates the draft release of the tag with the notes from the file, or rewrites the notes of the existing
  * draft; a draft needs no tag on GitHub. publish turns the draft into a release only when its tag is on GitHub and is
- * the local tag (releaseCore getPublishRefusal).
+ * the local tag (releaseCore getPublishRefusal). GitHub renames the tag of a draft to `untagged-…` once the tag is
+ * pushed: the draft is then found by its name, which is the tag (releaseCore findRelease), and both draft and publish
+ * write `tag_name` back.
  *
  * push sends the current branch and the release tag to GitHub over HTTPS as the project's gh account
  * (`release.push`): the token goes to that one git call through an inline credential helper and the environment, git
@@ -41,8 +43,8 @@ import {
 } from "./milestoneCore.mjs";
 import {
     buildPushArgs, buildReleaseApiArgs, explainPushFailure, findRelease, findRemoteTag, getBranchState,
-    getPreviousTag, getPublishRefusal, getPushRefusal, getReleaseState, getTagName, PAGE_SIZE, pickReleaseMilestone,
-    PUSH_TOKEN_VARIABLE,
+    getDraftPayload, getPreviousTag, getPublishPayload, getPublishRefusal, getPushRefusal, getReleaseState, getTagName,
+    PAGE_SIZE, pickReleaseMilestone, PUSH_TOKEN_VARIABLE,
 } from "./releaseCore.mjs";
 
 const createContext = (args) => {
@@ -184,11 +186,10 @@ const commands = {
         const notes = readNotes(args.file);
         const { tag, release } = getState();
         if (release && !release.draft) throw new Error(`the release ${tag} is already published: ${release.html_url}`);
-        const saved = release
-            ? gh(buildReleaseApiArgs("update", repo, { id: release.id, hasPayload: true }), { name: tag, body: notes })
-            : gh(buildReleaseApiArgs("create", repo, { hasPayload: true }), {
-                tag_name: tag, name: tag, body: notes, draft: true,
-            });
+        const apiArgs = release
+            ? buildReleaseApiArgs("update", repo, { id: release.id, hasPayload: true })
+            : buildReleaseApiArgs("create", repo, { hasPayload: true });
+        const saved = gh(apiArgs, getDraftPayload(tag, notes));
         console.log(`${release ? "draft updated" : "draft created"}: ${tag} — ${saved.html_url}`);
     },
 
@@ -198,7 +199,10 @@ const commands = {
         const { tag, release, localTag, remoteTag } = getState();
         const refusal = getPublishRefusal({ tag, release, localTag, remoteTag });
         if (refusal) throw new Error(refusal);
-        const published = gh(buildReleaseApiArgs("update", repo, { id: release.id, hasPayload: true }), { draft: false });
+        const published = gh(
+            buildReleaseApiArgs("update", repo, { id: release.id, hasPayload: true }),
+            getPublishPayload(tag),
+        );
         console.log(`published: ${tag} — ${published.html_url}`);
     },
 

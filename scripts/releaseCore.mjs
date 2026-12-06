@@ -55,8 +55,30 @@ export const buildReleaseApiArgs = (action, repo, { id, page = 1, tag, hasPayloa
     ];
 };
 
-/** The release of a tag, a draft included; none → null */
-export const findRelease = (releases, tag) => releases.find((release) => release.tag_name === tag) ?? null;
+// GitHub renames the tag of a draft to `untagged-<hash>` once the tag itself is pushed
+const UNLINKED_TAG_PREFIX = "untagged-";
+
+const isUnlinkedDraft = (release, tag) => release.draft === true && release.name === tag
+    && typeof release.tag_name === "string" && release.tag_name.startsWith(UNLINKED_TAG_PREFIX);
+
+// newest first: by creation time, then by id
+const compareNewestFirst = (a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""))
+    || (b.id ?? 0) - (a.id ?? 0);
+
+/**
+ * The release of a tag, a draft included; none → null. A release whose `tag_name` is the tag wins. Else the draft
+ * that lost its tag: `tag_name` is `untagged-…` and the name is the tag (`draft` names every draft by its tag), the
+ * newest of several. A published release is matched by its tag only.
+ */
+export const findRelease = (releases, tag) => releases.find((release) => release.tag_name === tag)
+    ?? releases.filter((release) => isUnlinkedDraft(release, tag)).sort(compareNewestFirst)[0]
+    ?? null;
+
+/** What `draft` writes, to a new draft and to an existing one alike: the name is the tag, and so is `tag_name` */
+export const getDraftPayload = (tag, notes) => ({ tag_name: tag, name: tag, body: notes, draft: true });
+
+/** What `publish` writes: the release goes out under the release tag, whatever `tag_name` the draft has by then */
+export const getPublishPayload = (tag) => ({ tag_name: tag, draft: false });
 
 export const getReleaseState = (release) => {
     if (!release) return "none";
