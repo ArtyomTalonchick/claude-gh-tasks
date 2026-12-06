@@ -43,7 +43,7 @@ Two core steps of `next-task` follow it when it says so:
 
 - Which `status:in-progress` issues are this session's. The others belong to parallel sessions: they are left out
   of the unfinished-work check, so the session neither offers them nor stops on them. Without the rule every
-  in-progress issue counts as this session's.
+  in-progress issue counts as this session's, except the issues of other open milestones.
 - How a task is claimed, e.g. a lock before the `status:in-progress` label. A failed lock means another session
   has the task: the next candidate is claimed instead. Without the rule the label is set at once.
 

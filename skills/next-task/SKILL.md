@@ -1,6 +1,6 @@
 ---
 name: next-task
-description: Take the next GitHub issue through pick, plan, code, checks, commit and close — in the open milestone's order, or by priority, type and age; `auto loop` closes and releases the whole milestone on its own. Run as /gh-tasks:next-task [plan] [auto] [loop] [#N | bug | feature | ops | wish].
+description: Take the next GitHub issue through pick, plan, code, checks, commit and close — in the order of the current milestone (the one of the current git branch, else the lowest open one without a branch), or by priority, type and age; `auto loop` closes the whole milestone on its own and releases it, unless it lives in a branch of its own. Run as /gh-tasks:next-task [plan] [auto] [loop] [#N | bug | feature | ops | wish].
 argument-hint: "[plan] [auto] [loop] [#N | bug | feature | ops | wish]"
 allowed-tools: >-
   Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/config.mjs" *)
@@ -15,6 +15,8 @@ allowed-tools: >-
   Bash(git diff *) PowerShell(git diff *)
   Bash(git log *) PowerShell(git log *)
   Bash(git tag *) PowerShell(git tag *)
+  Bash(git symbolic-ref *) PowerShell(git symbolic-ref *)
+  Bash(git branch *) PowerShell(git branch *)
 ---
 
 # gh-tasks next-task
@@ -49,7 +51,7 @@ user knows and never touches the remote.
 
 ### `auto loop`
 
-Both words together close the open milestone and release it without the user:
+Both words together close the current milestone (step 2) and release it without the user:
 
 - **Subagents.** Each task's plan and code (steps 3–4.3) run in a general-purpose subagent, so the chat holds only
   short summaries. Its prompt: the issue number, `checks`, the `## Plan`, `## Implement` and `## Verify` rules,
@@ -64,10 +66,16 @@ Both words together close the open milestone and release it without the user:
   answers replace the open-questions list in the body under **Notes** as «Decided: …» lines, the marker removed,
   and go into the report. Only what the agent cannot know — a secret, a credential, an account, a payment, an
   access — still skips the task the `auto` way (step 3). `type:ops` is still skipped.
-- **Release.** The loop has ended with «No tasks left», `milestones` is on, and `milestone.mjs show` lists no open
-  issue in the open milestone → follow `${CLAUDE_PLUGIN_ROOT}/skills/release/SKILL.md` with `auto`, in the same
-  turn; with `release.push` it pushes the release commit and the tag. Any issue left open (skipped, failing
-  checks) → no release; the report says which ones and why.
+- **Release.** The loop has ended with «No tasks left», `milestones` is on, there is a current milestone and
+  `milestone.mjs show` lists no open issue in it:
+  - the current milestone has no branch of its own — the run is in the branch it is released from → follow `${CLAUDE_PLUGIN_ROOT}/skills/release/SKILL.md` with
+    `auto`, in the same turn; with `release.push` it pushes the release commit and the tag;
+  - it lives in the current branch → no release: a milestone branch is released from the base branch. The report
+    says how: `git switch <base>`, then `/gh-tasks:release <title>` (base branch not found → «from the branch
+    the releases are made from»).
+
+  Any issue left open (skipped, failing checks) → no release; the report says which ones and why. No current
+  milestone → no release.
 
 `auto` without `loop`, an issue given as `#N`, and `loop` without `auto` keep the rules above.
 
@@ -85,21 +93,57 @@ heading is skipped silently.
 
 Follow `## Pick`.
 
+### The current milestone
+
+With `milestones: true`, once per run (a `loop` does not repeat it): `milestone.mjs current` prints JSON: `branch`
+(the current branch, null on a detached HEAD), `milestone` (the current milestone or null) and `others` (the other
+open release milestones). A milestone is `{ title, number, url, openIssues, closedIssues, branch }`; `branch` is
+the local branch named as its title — the milestone lives there — or null.
+
+The **current milestone** is the one this run works in: the open milestone of the current branch, else the lowest
+open one without a branch. The issues of the other open milestones are planned elsewhere: this run never picks
+them and does not count them as its unfinished work.
+
+- No current milestone, no other open one → «No open milestone», offer `/gh-tasks:plan-version`; go on, ordering
+  by labels, only on the user's word (`auto`: by labels, and say so).
+- No current milestone while others are open → one line per open milestone: its title, the branch it lives in, its
+  open issues; say that none of them is worked on in this branch and offer `/gh-tasks:plan-version` (a milestone
+  for this branch) or `git switch <branch>`. Go on with the issues without a milestone, ordered by labels, only on
+  the user's word (`auto`: by labels, and say so).
+- The current milestone lives in the current branch → find the base branch (below).
+  `git log --oneline HEAD..refs/heads/<base>` prints something → one informational line: «`<base>` has N commits
+  this branch lacks — `git merge <base>` brings them in». Never merge here; the run goes on. Under `auto` the line
+  goes into the report.
+
+The **base branch** — the one a milestone branch is cut from and released from — is found with local git only,
+never a command that reaches the remote. Candidates in order: the repository's default branch
+(`git symbolic-ref --short refs/remotes/origin/HEAD` prints `origin/<name>`; a failure means it is not known),
+`main`, `master`. The base branch is the first candidate that `git branch --list <name>` prints — a local branch —
+and that is not the current branch. None → there is no base branch to name: skip the informational line.
+
+### Steps
+
 1. **Unfinished work.**
-   `node "${CLAUDE_PLUGIN_ROOT}/scripts/gh.mjs" --project "${CLAUDE_PROJECT_DIR}" issue list --state open --label status:in-progress --json number,title`
-   and `git status --short`. `## Pick` may say which in-progress issues are this session's (e.g. the issue of the
-   current branch `task/N`): the others belong to parallel sessions and are left out. Either is non-empty → show it
+   `node "${CLAUDE_PLUGIN_ROOT}/scripts/gh.mjs" --project "${CLAUDE_PROJECT_DIR}" issue list --state open --label status:in-progress --json number,title,milestone`
+   and `git status --short`. An in-progress issue of another open milestone is not this run's: leave it out.
+   `## Pick` may say which in-progress issues are this session's (e.g. the issue of the current branch `task/N`):
+   the others belong to parallel sessions and are left out. Either is non-empty → show it
    and ask: continue that task (go to step 3 with it) or start a new one. `auto` → say what was found and stop.
 2. **`#N` given** → that issue. Closed → say so, stop. Untriaged (`status:inbox`, or missing a `type:*`, `prio:*`
    or `size:*` label) → run the `gh-tasks:triage` skill with `#N` (`auto #N` under `auto`) first; it was closed as a
-   duplicate or «not doing» → stop.
+   duplicate or «not doing» → stop. It is in another open milestone → say which one and the branch it lives in,
+   and ask: move it to the current milestone, or stop. `auto`, or no current milestone → say so and stop, nothing
+   is moved: the issue is worked on in the branch of its milestone (`git switch <branch>`). Moved: the claim
+   below assigns it to the current milestone; say that the description of the milestone it left still lists it,
+   until `/gh-tasks:plan-version <that title>` replans it.
 3. **Otherwise**
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/gh.mjs" --project "${CLAUDE_PROJECT_DIR}" issue list --state open --limit 200 --json number,title,labels,milestone,body,createdAt`.
    Candidates: no `status:*` label, all of `type:*`, `prio:*`, `size:*`, not `prio:backlog`; a type word keeps only
-   that `type:*`. Order:
-   - `milestones: true`: `milestone.mjs list`. An open milestone → `milestone.mjs show --title <it>`: its
-     description top-down, then its other open issues, then the rest by labels below. No open milestone → say so
-     and offer `/gh-tasks:plan-version`; order by labels only on the user's word (`auto`: by labels, and say so).
+   that `type:*`. With `milestones: true` an issue of another open milestone is never a candidate. Order:
+   - `milestones: true` and a current milestone → `milestone.mjs show --title <it>`: its description top-down,
+     then its other open issues, then the issues without a milestone by labels below.
+   - `milestones: true` and no current milestone → the issues without a milestone by labels below, as settled
+     above.
    - `milestones: false`, or the rest: `prio:critical → major → normal → minor`, then
      `type:bug → feature → ops → wish`, then older first.
    - A body with `<!-- gh-tasks:open-questions -->` goes last; `auto` skips it (`auto loop` takes it).
@@ -110,10 +154,11 @@ Follow `## Pick`.
    The lock fails → another session has the task: skip it and claim the next candidate (`#N` given → say so, stop).
    Then
    `node "${CLAUDE_PLUGIN_ROOT}/scripts/gh.mjs" --project "${CLAUDE_PROJECT_DIR}" issue edit N --add-label status:in-progress`.
-   Milestones on, an open milestone exists and the issue is not in it →
-   `node "${CLAUDE_PLUGIN_ROOT}/scripts/gh.mjs" --project "${CLAUDE_PROJECT_DIR}" issue edit N --milestone <it>` and say
-   the scope of the release grew.
-5. **Show** what was taken and why, and the next two candidates.
+   Milestones on, there is a current milestone and the issue is not in it — it has no milestone, or it is a `#N`
+   moved from another one →
+   `node "${CLAUDE_PLUGIN_ROOT}/scripts/gh.mjs" --project "${CLAUDE_PROJECT_DIR}" issue edit N --milestone <its title>`
+   and say the scope of that release grew. No current milestone → the issue stays without one.
+5. **Show** what was taken and why, the milestone it is in, and the next two candidates.
 
 ## 3. Plan
 
@@ -176,9 +221,9 @@ Under `auto loop`, steps 3 and 4.1–4.3 run in the task's subagent (see `auto l
 The commit (`git log --oneline -1`), the closed issue, anything left open with its reason. Never push a task
 commit: when the work is ready to leave the machine, say so; only the release pushes (`release.push`).
 
-`loop` → back to step 2 in the same turn, until no task is left, «ok, stop», or a stop above. `auto loop` → then
+`loop` → back to step 2.1 in the same turn, until no task is left, «ok, stop», or a stop above. `auto loop` → then
 the release (see `auto loop`).
 
 Under `auto` the final report lists every commit with its diff summary and checks, every closed issue and every
 skipped one with its questions; `auto loop` adds every decision taken on open questions and the release report, or
-why there was no release.
+why there was no release — for a milestone that lives in a branch, how to release it.

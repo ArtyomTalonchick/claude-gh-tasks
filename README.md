@@ -68,7 +68,11 @@ Claude Code to apply it. An update arrives only when the release's `version` is 
    the milestone lives in that branch, and the current milestone is the one of the branch you are on, else the
    lowest open one without a branch.
 4. **`/gh-tasks:next-task [plan] [auto] [loop] [#N | bug | feature | ops | wish]`** — takes the next issue: the
-   first open one in the milestone description, otherwise by priority, type and age. It marks the issue
+   first open one in the description of the current milestone — the one of the branch you are on, else the lowest
+   open one without a branch — then that milestone's other issues, then the issues without a milestone by
+   priority, type and age. Issues of other open milestones are left alone, so a big milestone in its branch and
+   hotfixes in `main` go in parallel; `#N` from another milestone is moved only on your word. In a milestone branch
+   it tells you when the base branch has commits the branch lacks. It marks the issue
    `status:in-progress`, plans, writes the change, runs the `checks`, shows the diff and the commit message and
    waits for «ok», then commits through `gh-tasks:commit` and closes the issue.
    - `plan` — also waits for «ok» on the plan (by default the plan is shown only when there are questions).
@@ -77,6 +81,9 @@ Claude Code to apply it. An update arrives only when the release's `version` is 
      questions into the issue instead of asking. An issue given as `#N` is taken anyway: its questions are asked
      in chat. `plan auto` keeps the plan gate only.
    - `loop` — goes on to the next task after each commit, until no task is left or you answer «ok, stop».
+   - `auto loop` — closes the whole current milestone, deciding open questions itself, each task in a subagent,
+     then releases it as `/gh-tasks:release auto` does. A milestone that lives in a branch is not released from
+     there: the report says how to release it from the base branch.
    - Checks still failing after 3 fix attempts → it stops and leaves the change uncommitted.
 5. **`/gh-tasks:commit [#N]`** — commits the current change in the project's format, staging the task's files by
    explicit paths, only after you approve this exact commit. `next-task` commits only through it.

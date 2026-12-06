@@ -12,6 +12,12 @@
   version when there is none; with a title that milestone, new or open, next to the other open ones, whose issues
   it leaves alone and shows as planned elsewhere. `branch` creates a local branch named as the milestone from HEAD
   and switches to it. Issues already closed without a milestone go only into the current milestone.
+- `/gh-tasks:next-task` works in the current milestone: its description, its other issues, then the issues without
+  a milestone; issues of other open milestones are never picked, their in-progress issues are not this run's
+  unfinished work, and `#N` from another milestone is moved only on the user's word (`auto` stops). With every
+  open milestone in another branch it says which are open and where. In a milestone branch it says when the base
+  branch has commits the branch lacks, and `auto loop` closes the tasks without releasing: the report says how to
+  release from the base branch.
 
 ## 2.3.0 — 2026-11-08
 
