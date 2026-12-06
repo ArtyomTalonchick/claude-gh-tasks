@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.4.0 — 2026-12-06
+
 - Several release milestones can be open at once, and a milestone lives in a git branch of its own when a local
   branch is named as its title (`v1.4.0`). `milestone.mjs current` prints the current milestone — the open one bound
   to the current branch, else the lowest open one without a branch — and the other open ones; `release.mjs status`
