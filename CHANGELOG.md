@@ -28,6 +28,10 @@
 - `release.mjs` keeps the draft of a release after the tag push. GitHub renames the tag of a draft to
   `untagged-…` once the tag arrives; the draft is now found by its name, so `status` reports it, `publish`
   publishes it under the release tag, and a second `draft` rewrites it instead of creating another one.
+- `release.mjs` works on a GitHub repository without commits: the 409 «Git Repository is empty» of the tag lookup
+  reads as «the tag is not on GitHub», so `status` prints the state (with `emptyRepo: true`) and `push` ships the
+  first release. `draft` says there that the push comes first, and `/gh-tasks:release` writes the draft after the
+  push.
 
 ## 2.3.0 — 2026-11-08
 

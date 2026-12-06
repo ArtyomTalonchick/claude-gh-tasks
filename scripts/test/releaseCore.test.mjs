@@ -2,8 +2,8 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
     buildPushArgs, buildReleaseApiArgs, explainPushFailure, findRelease, findRemoteTag, getBranchState,
-    getDraftPayload, getPreviousTag, getPublishPayload, getPublishRefusal, getPushRefusal, getReleaseState, getTagName,
-    isBranchName, isTagName, pickReleaseMilestone, PUSH_TOKEN_VARIABLE,
+    getDraftPayload, getDraftRefusal, getPreviousTag, getPublishPayload, getPublishRefusal, getPushRefusal,
+    getReleaseState, getTagName, isBranchName, isEmptyRepoError, isTagName, pickReleaseMilestone, PUSH_TOKEN_VARIABLE,
 } from "../releaseCore.mjs";
 
 const REPO = "owner/name";
@@ -266,6 +266,63 @@ describe("getPreviousTag", () => {
         assert.equal(getPreviousTag("v{version}", milestones, "v1.9.5"), null);
         assert.equal(getPreviousTag("v{version}", [], "v1.0"), null);
         assert.equal(getPreviousTag(false, milestones, "v1.11"), null);
+    });
+});
+
+describe("isEmptyRepoError", () => {
+    const failure = (text) => `gh api repos/owner/name/git/matching-refs/tags/v0.0.0 failed: ${text}`;
+
+    test("1. 409 «Git Repository is empty» of the tag lookup and of the release list → an empty repository", () => {
+        assert.equal(isEmptyRepoError(failure("gh: Git Repository is empty. (HTTP 409)")), true);
+        assert.equal(
+            isEmptyRepoError("gh api repos/owner/name/releases?per_page=100&page=1 failed: "
+                + "gh: Git Repository is empty. (HTTP 409)"),
+            true,
+        );
+    });
+
+    test("2. any other failure is not one", () => {
+        [
+            failure("gh: Not Found (HTTP 404)"),
+            failure("gh: Conflict (HTTP 409)"),
+            failure("gh: Git Repository is empty. (HTTP 500)"),
+            failure("gh: Bad credentials (HTTP 401)"),
+            failure("error connecting to api.github.com"),
+            "gh not found",
+            "",
+            undefined,
+        ].forEach((message) => assert.equal(isEmptyRepoError(message), false, String(message)));
+    });
+});
+
+describe("getDraftRefusal", () => {
+    const draft = { id: 2, draft: true, html_url: "https://x/2" };
+    const state = { tag: "v1.2.0", release: null, emptyRepo: false };
+
+    test("1. no release yet, or a draft to rewrite → allowed", () => {
+        assert.equal(getDraftRefusal(state), null);
+        assert.equal(getDraftRefusal({ ...state, release: draft }), null);
+    });
+
+    test("2. a published release → refused with its link", () => {
+        assert.match(
+            getDraftRefusal({ ...state, release: { ...draft, draft: false } }),
+            /v1\.2\.0 is already published: https:\/\/x\/2/,
+        );
+    });
+
+    test("3. a repository without commits → the push comes first", () => {
+        assert.match(
+            getDraftRefusal({ ...state, emptyRepo: true }),
+            /no commits on GitHub.*v1\.2\.0.*push the release first/,
+        );
+    });
+});
+
+describe("getPushRefusal on an empty repository", () => {
+    test("1. the tag lookup reads as «not on GitHub», so the first release is pushed", () => {
+        const state = { branch: "main", tag: "v0.0.0", localTag: "aaa", tagAtHead: true };
+        assert.equal(getPushRefusal({ ...state, remoteTag: findRemoteTag([], "v0.0.0") }), null);
     });
 });
 

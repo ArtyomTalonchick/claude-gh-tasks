@@ -86,7 +86,8 @@ JSON: `branch` (the current branch, null on a detached HEAD), the milestone with
 local branch named as its title, or null), `branchState` (below), `tag` (null: the config has no tag),
 `previousTag` (the tag of the previous release: the highest closed release milestone below this one — an open one
 below is not released yet; null for the first release or without a tag — derived from the title, so it may not
-exist in git), `localTag`, `tagAtHead`, `remoteTag` (the tag on GitHub), `remoteTagIsLocal`, and `release.state`
+exist in git), `localTag`, `tagAtHead`, `remoteTag` (the tag on GitHub), `remoteTagIsLocal`, `emptyRepo` (true: the
+repository has no commits on GitHub yet, so `remoteTag` is null and `release.state` is `none`), and `release.state`
 (`none`, `draft` or `published`; `release` is null without GitHub Releases). The version is the milestone title
 without the leading `v`, always `X.Y.Z`: `v1.3` is `1.3.0`. Pick the stage:
 
@@ -236,6 +237,10 @@ It creates the draft, or rewrites the notes of an existing one; a draft needs no
 by the tag, and the script finds it by that name after the tag push, when GitHub shows it as `untagged-…`: never
 create a second draft or rename one by hand.
 
+`emptyRepo: true` → skip the draft here and keep the notes file: GitHub holds no release in a repository without
+commits, and `release.mjs draft` refuses there with «push the release first». The draft is written once the tag is
+on GitHub: at the end of step 8, or in step 9 of a later run.
+
 ## 8. Ship
 
 1. `release.push` →
@@ -255,10 +260,11 @@ create a second draft or rename one by hand.
 
 Neither `release.push` nor `## Ship` steps → the push is the user's. Without a tag, go on to step 9. With a tag:
 say «Push the release commit and the tag (`<tag>`), then run `/gh-tasks:release <title>` again», and stop here with a short
-report (the commit, the tag, the draft link). Never push in any other way than `release.mjs push`.
+report (the commit, the tag, the draft link, or «the draft follows the push» when step 7 skipped it). Never push in
+any other way than `release.mjs push`.
 
-After the push and `## Ship`, with a tag, run `release.mjs status` again: the tag on GitHub → step 9; not yet → say
-what the ship steps reported and stop.
+After the push and `## Ship`, with a tag, run `release.mjs status` again: the tag on GitHub → the draft that step 7
+skipped (`release.mjs draft` with the notes file), then step 9; not yet → say what the ship steps reported and stop.
 
 ## 9. Publish and close
 
@@ -267,7 +273,7 @@ what the ship steps reported and stop.
 - With `githubRelease`:
   `node "${CLAUDE_PLUGIN_ROOT}/scripts/release.mjs" publish --project "${CLAUDE_PROJECT_DIR}" --title <title>`. It
   refuses while the tag is missing on GitHub or is not the local one; show its reason and stop. A missing draft
-  (the release was prepared before GitHub Releases were turned on) → write the notes as in step 4.2 — the
+  (the release was prepared before GitHub Releases were turned on, or while the repository was empty) → write the notes as in step 4.2 — the
   changelog section of the version is in the release commit by then, so the default takes it — run
   `release.mjs draft`, then `publish`.
 - `node "${CLAUDE_PLUGIN_ROOT}/scripts/milestone.mjs" close --project "${CLAUDE_PROJECT_DIR}" --title <title>`, unless

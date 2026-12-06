@@ -13,10 +13,13 @@
  * getPreviousTag). The tags and the release are null when the config has no tag or no GitHub Releases. It also
  * prints `branch` (the current branch, null when detached), `milestone.branch` (the local branch named as the
  * title, or null) and `branchState`: "none", "current" (the milestone lives in the current branch), "merged" (its
- * branch is an ancestor of HEAD) or "unmerged" (releaseCore getBranchState).
+ * branch is an ancestor of HEAD) or "unmerged" (releaseCore getBranchState). `emptyRepo` is true when GitHub answers
+ * the tag lookup or the release list with 409 «Git Repository is empty» (releaseCore isEmptyRepoError): the
+ * repository has no commits, so the tag on GitHub and the release read as missing.
  *
  * draft creates the draft release of the tag with the notes from the file, or rewrites the notes of the existing
- * draft; a draft needs no tag on GitHub. publish turns the draft into a release only when its tag is on GitHub and is
+ * draft; a draft needs no tag on GitHub, but the repository needs a commit: on an empty one it refuses until the push
+ * (releaseCore getDraftRefusal). publish turns the draft into a release only when its tag is on GitHub and is
  * the local tag (releaseCore getPublishRefusal). GitHub renames the tag of a draft to `untagged-…` once the tag is
  * pushed: the draft is then found by its name, which is the tag (releaseCore findRelease), and both draft and publish
  * write `tag_name` back.
@@ -43,9 +46,12 @@ import {
 } from "./milestoneCore.mjs";
 import {
     buildPushArgs, buildReleaseApiArgs, explainPushFailure, findRelease, findRemoteTag, getBranchState,
-    getDraftPayload, getPreviousTag, getPublishPayload, getPublishRefusal, getPushRefusal, getReleaseState, getTagName,
-    PAGE_SIZE, pickReleaseMilestone, PUSH_TOKEN_VARIABLE,
+    getDraftPayload, getDraftRefusal, getPreviousTag, getPublishPayload, getPublishRefusal, getPushRefusal,
+    getReleaseState, getTagName, isEmptyRepoError, PAGE_SIZE, pickReleaseMilestone, PUSH_TOKEN_VARIABLE,
 } from "./releaseCore.mjs";
+
+// what a read gives instead of its data when the repository has no commits on GitHub
+const EMPTY_REPO = Symbol("empty repository");
 
 const createContext = (args) => {
     const projectDir = path.resolve(args.project);
@@ -99,15 +105,36 @@ const createContext = (args) => {
         }
     };
 
+    // a repository without commits answers 409 to both reads: it holds no tag and no release. Any other failure stops
+    const readUnlessEmpty = (read) => {
+        try {
+            return read();
+        } catch (error) {
+            if (isEmptyRepoError(error.message)) return EMPTY_REPO;
+            throw error;
+        }
+    };
+
     const getState = () => {
         const { milestone, milestones } = getMilestone();
         const tag = getTagName(config.release.tag, milestone.title);
         const previousTag = getPreviousTag(config.release.tag, milestones, milestone.title);
         const localTag = tag && getLocalTag(tag);
         const tagAtHead = localTag ? git(["rev-parse", `refs/tags/${tag}^{commit}`]) === git(["rev-parse", "HEAD"]) : null;
-        const remoteTag = tag && findRemoteTag(gh(buildReleaseApiArgs("tag", repo, { tag })), tag);
-        const release = tag && config.release.githubRelease ? getRelease(tag) : null;
-        return { milestone, tag, previousTag, localTag, tagAtHead, remoteTag, release };
+        const refs = tag ? readUnlessEmpty(() => gh(buildReleaseApiArgs("tag", repo, { tag }))) : [];
+        const hasReleases = Boolean(tag && config.release.githubRelease && refs !== EMPTY_REPO);
+        const release = hasReleases ? readUnlessEmpty(() => getRelease(tag)) : null;
+        const emptyRepo = refs === EMPTY_REPO || release === EMPTY_REPO;
+        return {
+            milestone,
+            tag,
+            previousTag,
+            localTag,
+            tagAtHead,
+            remoteTag: tag && refs !== EMPTY_REPO ? findRemoteTag(refs, tag) : null,
+            release: release === EMPTY_REPO ? null : release,
+            emptyRepo,
+        };
     };
 
     // the branch of the milestone — the local branch named as its title — and where it stands against HEAD
@@ -153,7 +180,7 @@ const isOriginRepo = (git, repo) => {
 
 const commands = {
     status: ({ config, getState, getBranch }) => {
-        const { milestone, tag, previousTag, localTag, tagAtHead, remoteTag, release } = getState();
+        const { milestone, tag, previousTag, localTag, tagAtHead, remoteTag, release, emptyRepo } = getState();
         const { branch, milestoneBranch, branchState } = getBranch(milestone);
         console.log(JSON.stringify({
             branch,
@@ -172,6 +199,7 @@ const commands = {
             tagAtHead,
             remoteTag,
             remoteTagIsLocal: remoteTag && localTag ? remoteTag === localTag : null,
+            emptyRepo,
             githubRelease: config.release.githubRelease,
             publishedBy: config.release.publishedBy,
             release: config.release.githubRelease
@@ -184,8 +212,9 @@ const commands = {
         requireGithubRelease(config);
         if (args.title === undefined) throw new Error("--title vX.Y.Z is required");
         const notes = readNotes(args.file);
-        const { tag, release } = getState();
-        if (release && !release.draft) throw new Error(`the release ${tag} is already published: ${release.html_url}`);
+        const { tag, release, emptyRepo } = getState();
+        const refusal = getDraftRefusal({ tag, release, emptyRepo });
+        if (refusal) throw new Error(refusal);
         const apiArgs = release
             ? buildReleaseApiArgs("update", repo, { id: release.id, hasPayload: true })
             : buildReleaseApiArgs("create", repo, { hasPayload: true });

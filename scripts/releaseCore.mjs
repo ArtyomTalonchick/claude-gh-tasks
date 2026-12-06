@@ -2,7 +2,8 @@
  * Pure release mechanics for `release.mjs`. This is the only place that builds a `gh api` call for releases and tags:
  * the paths are `repos/<repo>/releases[/<id>]` and `repos/<repo>/git/matching-refs/tags/<tag>`, each with a fixed
  * method, so the script can be allowed while `gh api` itself stays denied. There is no delete on purpose. The push of
- * the release is built here too: the branch and the tag by full ref name, over HTTPS.
+ * the release is built here too: the branch and the tag by full ref name, over HTTPS. The answer of a repository
+ * without commits is recognised here (isEmptyRepoError).
  */
 import { isRepo } from "./config.mjs";
 import { compareVersions, isMilestoneTitle, parseVersion, pickCurrentMilestone } from "./milestoneCore.mjs";
@@ -88,7 +89,16 @@ export const getReleaseState = (release) => {
 /** `matching-refs` output → the object the tag points to on GitHub; the API matches by prefix, so v1.2 ≠ v1.2.0 */
 export const findRemoteTag = (refs, tag) => refs.find((ref) => ref.ref === `refs/tags/${tag}`)?.object?.sha ?? null;
 
-const getClosedMilestones = (milestones) => milestones
+/**
+ * The message of a failed `gh api` call → whether GitHub answered that the repository has no commits yet
+ * (`Git Repository is empty. (HTTP 409)`). Such a repository holds no tag and no release.
+ */
+export const isEmptyRepoError = (message) => {
+    const text = String(message ?? "");
+    return /HTTP 409/.test(text) && /repository is empty/i.test(text);
+};
+
+const getClosedMilestones =(milestones) => milestones
     .filter((milestone) => milestone.state === "closed" && isMilestoneTitle(milestone.title))
     .sort((a, b) => compareVersions(a.title, b.title));
 
@@ -180,6 +190,20 @@ export const explainPushFailure = (stderr, branch) => {
             + "never force or rebase — the user decides";
     }
     return `git push failed: ${text || "no output"}`;
+};
+
+/**
+ * Why a draft cannot be written, or null. GitHub holds no release in a repository without commits, so there the push
+ * comes first.
+ * @param {{ tag: string, release: object | null, emptyRepo: boolean }} state
+ */
+export const getDraftRefusal = ({ tag, release, emptyRepo }) => {
+    if (emptyRepo) {
+        return `the repository has no commits on GitHub yet, so it cannot hold the draft of ${tag}: `
+            + "push the release first, then draft";
+    }
+    if (release && !release.draft) return `the release ${tag} is already published: ${release.html_url}`;
+    return null;
 };
 
 /**
