@@ -3,6 +3,7 @@
  * tasks inside it lives in the milestone description, which `plan-version` writes.
  *
  *   node scripts/milestone.mjs list         --project <dir>
+ *   node scripts/milestone.mjs current      --project <dir>
  *   node scripts/milestone.mjs show         --project <dir> --title v1.3.9
  *   node scripts/milestone.mjs create       --project <dir> --title v1.3.9 [--due 2026-09-25] [--file plan.md]
  *   node scripts/milestone.mjs describe     --project <dir> --title v1.3.9 --file plan.md [--due 2026-09-25]
@@ -15,8 +16,15 @@
  * can. Here the API path is built only by milestoneCore, so this script is allowed and `gh api` is denied. There is
  * no delete on purpose: a release is closed, not erased.
  *
- * next-version prints the version on the first stdout line: the highest release milestone + 1 on patch as vX.Y.Z
- * (scheme "patch") or + 1 on minor as vX.Y (scheme "minor"), or the output of version.command. Exit 2: no release
+ * Several release milestones may be open at once. A milestone lives in a branch when a local branch is named
+ * exactly as its title (v1.4.0). current prints JSON: `branch` (the current branch, null when detached),
+ * `milestone` (the current milestone: the open one bound to the current branch, else the lowest open one without a
+ * branch, else null) and `others` (the other open release milestones, lowest version first). A milestone is
+ * { title, number, url, openIssues, closedIssues, branch }, `branch` null when it has none.
+ *
+ * next-version prints the version on the first stdout line: the highest closed release milestone + 1 on patch as
+ * vX.Y.Z (scheme "patch") or + 1 on minor as vX.Y (scheme "minor"), skipping versions that already have a
+ * milestone; no closed milestone → from the highest open one; or the output of version.command. Exit 2: no release
  * milestone yet, ask the user for the first version.
  *
  * v1.2 and v1.2.0 are one version: create refuses a version that already has a milestone in either form.
@@ -28,11 +36,29 @@ import { run, runIfMain } from "./cli.mjs";
 import { loadConfig } from "./config.mjs";
 import { ghEnv } from "./gh.mjs";
 import {
-    buildApiArgs, findMilestone, findSameVersion, formatIssue, getDueOn, getLatestVersion, getMilestoneStatus,
-    getNextMinor, getNextPatch, getOpenMilestones, isMilestoneTitle, PAGE_SIZE, parseVersionOutput, splitCommand,
+    buildApiArgs, describeCurrent, findMilestone, findSameVersion, formatIssue, getBranchName, getDueOn,
+    getMilestoneStatus, getNextVersion, isMilestoneTitle, PAGE_SIZE, parseBranchRefs, parseVersionOutput, splitCommand,
 } from "./milestoneCore.mjs";
 
 const EXIT_NO_VERSION = 2;
+
+/**
+ * The current branch (null on a detached HEAD) and the local branches of the project, read by full ref name: a
+ * short name is ambiguous when a tag is named as a branch. Not a git repository → no branch, no branches.
+ */
+export const readBranches = (projectDir) => {
+    const git = (gitArgs) => {
+        try {
+            return run("git", ["-C", projectDir, ...gitArgs]).trim();
+        } catch {
+            return "";
+        }
+    };
+    return {
+        branch: getBranchName(git(["symbolic-ref", "--quiet", "HEAD"])),
+        branches: parseBranchRefs(git(["for-each-ref", "--format=%(refname)", "refs/heads"])),
+    };
+};
 
 const formatHeader = (milestone) => [
     `${milestone.title} (${getMilestoneStatus(milestone)})`,
@@ -101,6 +127,10 @@ const commands = {
         milestones.forEach((milestone) => console.log(formatHeader(milestone)));
     },
 
+    current: ({ projectDir, getMilestones }) => {
+        console.log(JSON.stringify(describeCurrent(getMilestones(), readBranches(projectDir)), null, 2));
+    },
+
     show: ({ requireMilestone, getIssues }) => {
         const milestone = requireMilestone();
         console.log(formatHeader(milestone));
@@ -118,10 +148,6 @@ const commands = {
         const milestones = getMilestones();
         const same = findSameVersion(milestones, title);
         if (same) throw new Error(`version ${title} already exists as milestone ${same.title}`);
-        const open = getOpenMilestones(milestones);
-        if (open.length) {
-            throw new Error(`one open milestone at a time: ${open.map((m) => m.title).join(", ")} is still open`);
-        }
         const created = api("POST", { payload: { title, description, ...(dueOn ? { due_on: dueOn } : {}) } });
         console.log(`created: ${created.title} — ${created.html_url}`);
     },
@@ -153,12 +179,12 @@ const commands = {
             console.log(parseVersionOutput(run(file, args, { cwd: projectDir })));
             return;
         }
-        const latest = getLatestVersion(getMilestones().map((milestone) => milestone.title));
-        if (!latest) {
+        const next = getNextVersion(getMilestones(), config.version.scheme);
+        if (!next) {
             console.error("No vX.Y or vX.Y.Z milestone yet: ask the user for the first version.");
             process.exit(EXIT_NO_VERSION);
         }
-        console.log(config.version.scheme === "minor" ? getNextMinor(latest) : getNextPatch(latest));
+        console.log(next);
     },
 };
 

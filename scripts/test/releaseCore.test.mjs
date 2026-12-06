@@ -142,6 +142,23 @@ describe("pickReleaseMilestone", () => {
         assert.equal(pickReleaseMilestone([]), null);
         assert.equal(pickReleaseMilestone([{ title: "Someday", state: "closed" }]), null);
     });
+
+    test("4. several open: the current one — bound to the branch, else the lowest without a branch", () => {
+        const milestones = [
+            { title: "v1.3.0", state: "closed" },
+            { title: "v1.4.0", state: "open" },
+            { title: "v1.3.1", state: "open" },
+        ];
+        const branches = ["main", "v1.4.0"];
+        assert.equal(pickReleaseMilestone(milestones, { branch: "main", branches }).title, "v1.3.1");
+        assert.equal(pickReleaseMilestone(milestones, { branch: "v1.4.0", branches }).title, "v1.4.0");
+    });
+
+    test("5. every open milestone lives in another branch → the highest closed one", () => {
+        const milestones = [{ title: "v1.3.0", state: "closed" }, { title: "v1.4.0", state: "open" }];
+        const picked = pickReleaseMilestone(milestones, { branch: "main", branches: ["main", "v1.4.0"] });
+        assert.equal(picked.title, "v1.3.0");
+    });
 });
 
 describe("getPreviousTag", () => {
@@ -153,13 +170,15 @@ describe("getPreviousTag", () => {
         { title: "Backlog", state: "open" },
     ];
 
-    test("1. the highest release title below the current one, compared as versions", () => {
+    test("1. the highest closed release title below the current one, compared as versions", () => {
         assert.equal(getPreviousTag("v{version}", milestones, "v1.10.1"), "v1.10.0");
         assert.equal(getPreviousTag("v{version}", milestones, "v1.10"), "v1.9.5");
     });
 
-    test("2. open milestones count, later ones do not", () => {
-        assert.equal(getPreviousTag("v{version}", milestones, "v1.11"), "v1.10.1");
+    test("2. open milestones and later ones do not count", () => {
+        assert.equal(getPreviousTag("v{version}", milestones, "v1.11"), "v1.10.0");
+        const later = [...milestones, { title: "v1.12", state: "closed" }];
+        assert.equal(getPreviousTag("v{version}", later, "v1.11"), "v1.10.0");
     });
 
     test("3. the same version in the other form is not the previous release", () => {
@@ -168,7 +187,7 @@ describe("getPreviousTag", () => {
     });
 
     test("4. the tag follows release.tag", () => {
-        assert.equal(getPreviousTag("release-{version}", milestones, "v1.11"), "release-1.10.1");
+        assert.equal(getPreviousTag("release-{version}", milestones, "v1.11"), "release-1.10.0");
     });
 
     test("5. the first release or no tag → null", () => {
@@ -203,9 +222,11 @@ describe("getPublishRefusal", () => {
 });
 
 describe("buildPushArgs / isBranchName", () => {
-    test("1. the branch and the tag go to the HTTPS URL of the repository, plain refs only", () => {
+    test("1. the branch and the tag go to the HTTPS URL of the repository by full ref name, no refspecs", () => {
         const args = buildPushArgs(REPO, { branch: "main", tag: "v1.2.0" });
-        assert.deepEqual(args.slice(-4), ["push", "https://github.com/owner/name.git", "main", "v1.2.0"]);
+        assert.deepEqual(args.slice(-4), [
+            "push", "https://github.com/owner/name.git", "refs/heads/main", "refs/tags/v1.2.0",
+        ]);
         assert.ok(!args.some((arg) => arg.startsWith("--force") || arg === "-f" || arg.includes(":")
             && !arg.startsWith("credential.helper=") && !arg.startsWith("https://")));
     });
@@ -214,7 +235,7 @@ describe("buildPushArgs / isBranchName", () => {
         const args = buildPushArgs(REPO, { branch: "main", tag: null });
         assert.deepEqual(args.slice(0, 3), ["-c", "credential.helper=", "-c"]);
         assert.ok(args[3].includes(`password=$${PUSH_TOKEN_VARIABLE}`));
-        assert.deepEqual(args.slice(-3), ["push", "https://github.com/owner/name.git", "main"]);
+        assert.deepEqual(args.slice(-3), ["push", "https://github.com/owner/name.git", "refs/heads/main"]);
     });
 
     ["main", "release/2.1", "feature-x_1.2"].forEach((branch, i) => {
@@ -232,6 +253,11 @@ describe("buildPushArgs / isBranchName", () => {
     test("18. a bad tag or repository is refused", () => {
         assert.throws(() => buildPushArgs(REPO, { branch: "main", tag: "--delete" }), /not a tag name/);
         assert.throws(() => buildPushArgs("owner", { branch: "main", tag: null }), /"owner\/name"/);
+    });
+
+    test("19. a branch and a tag of one name stay two refs", () => {
+        const args = buildPushArgs(REPO, { branch: "v1.4.0", tag: "v1.4.0" });
+        assert.deepEqual(args.slice(-2), ["refs/heads/v1.4.0", "refs/tags/v1.4.0"]);
     });
 });
 

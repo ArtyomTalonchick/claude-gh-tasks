@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Several release milestones can be open at once, and a milestone lives in a git branch of its own when a local
+  branch is named as its title (`v1.4.0`). `milestone.mjs current` prints the current milestone — the open one bound
+  to the current branch, else the lowest open one without a branch — and the other open ones; `release.mjs status`
+  takes it by default. `next-version` counts from the highest closed milestone and skips versions that have a
+  milestone; `previousTag` is the tag of the highest closed milestone below; `release.mjs push` and the tag lookups
+  use full ref names, so a branch and a tag may share a name.
+
 ## 2.3.0 — 2026-11-08
 
 - `release.mjs status` reports `previousTag`, the tag of the previous release milestone, and the default release

@@ -79,6 +79,79 @@ export const findSameVersion = (milestones, title) => milestones.find((milestone
 export const getOpenMilestones = (milestones) => milestones
     .filter((milestone) => milestone.state === "open" && isMilestoneTitle(milestone.title));
 
+const BRANCH_REF_PREFIX = "refs/heads/";
+
+/** "refs/heads/v1.4.0" → "v1.4.0"; anything else → null. Full ref names: a tag may be named as a branch */
+export const getBranchName = (ref) => (
+    typeof ref === "string" && ref.startsWith(BRANCH_REF_PREFIX) && ref.length > BRANCH_REF_PREFIX.length
+        ? ref.slice(BRANCH_REF_PREFIX.length)
+        : null
+);
+
+/** The stdout of `git for-each-ref --format=%(refname) refs/heads` → the local branch names */
+export const parseBranchRefs = (stdout) => (stdout ?? "")
+    .split(/\r?\n/)
+    .map((line) => getBranchName(line.trim()))
+    .filter((branch) => branch !== null);
+
+/** A milestone lives in a branch when a local branch is named exactly as its title; else null */
+export const getMilestoneBranch = (milestone, branches) => (
+    (branches ?? []).includes(milestone.title) ? milestone.title : null
+);
+
+/**
+ * The current milestone: the open release milestone bound to the current branch; else the lowest open one that has
+ * no branch; else null. A milestone in another branch is never current.
+ * @param {object[]} milestones
+ * @param {{ branch?: string | null, branches?: string[] }} [git] the current branch and all local branches
+ */
+export const pickCurrentMilestone = (milestones, { branch = null, branches = [] } = {}) => {
+    const open = getOpenMilestones(milestones).sort((a, b) => compareVersions(a.title, b.title));
+    return open.find((milestone) => branch !== null && milestone.title === branch)
+        ?? open.find((milestone) => getMilestoneBranch(milestone, branches) === null)
+        ?? null;
+};
+
+const summarizeMilestone = (milestone, branches) => ({
+    title: milestone.title,
+    number: milestone.number,
+    url: milestone.html_url,
+    openIssues: milestone.open_issues,
+    closedIssues: milestone.closed_issues,
+    branch: getMilestoneBranch(milestone, branches),
+});
+
+/**
+ * What `milestone.mjs current` prints: the current branch, the current milestone (or null) and the other open
+ * release milestones, lowest version first, each with its branch (or null).
+ */
+export const describeCurrent = (milestones, { branch = null, branches = [] } = {}) => {
+    const current = pickCurrentMilestone(milestones, { branch, branches });
+    return {
+        branch,
+        milestone: current ? summarizeMilestone(current, branches) : null,
+        others: getOpenMilestones(milestones)
+            .filter((milestone) => milestone !== current)
+            .sort((a, b) => compareVersions(a.title, b.title))
+            .map((milestone) => summarizeMilestone(milestone, branches)),
+    };
+};
+
+/**
+ * The next version by scheme "patch" (vX.Y.Z) or "minor" (vX.Y): the highest closed release milestone + 1, skipping
+ * versions that already have a milestone; no closed one → from the highest open one; no release milestone → null.
+ */
+export const getNextVersion = (milestones, scheme) => {
+    const releases = milestones.filter((milestone) => isMilestoneTitle(milestone.title));
+    const closed = releases.filter((milestone) => milestone.state === "closed");
+    const base = getLatestVersion((closed.length ? closed : releases).map((milestone) => milestone.title));
+    if (!base) return null;
+    const step = scheme === "minor" ? getNextMinor : getNextPatch;
+    let next = step(base);
+    while (findSameVersion(releases, next)) next = step(next);
+    return next;
+};
+
 const pad = (number) => String(number).padStart(2, "0");
 
 /**

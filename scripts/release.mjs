@@ -6,10 +6,11 @@
  *   node scripts/release.mjs publish --project <dir> --title v1.3.9
  *   node scripts/release.mjs push    --project <dir> --title v1.3.9
  *
- * status prints JSON: the milestone of the release (the given title; else the open release milestone, else the
- * highest closed one), its version and tag (`release.tag` of the config), the local tag and whether it is at HEAD,
- * the tag on GitHub, the GitHub Release (none / draft / published), and the tag of the previous release milestone
- * (releaseCore getPreviousTag). The tags and the release are null when the config has no tag or no GitHub Releases.
+ * status prints JSON: the milestone of the release (the given title; else the current milestone — the open one bound
+ * to the current branch, else the lowest open one without a branch — else the highest closed one), its tag
+ * (`release.tag` of the config), the local tag and whether it is at HEAD, the tag on GitHub, the GitHub Release
+ * (none / draft / published), and the tag of the highest closed release milestone below it (releaseCore
+ * getPreviousTag). The tags and the release are null when the config has no tag or no GitHub Releases.
  *
  * draft creates the draft release of the tag with the notes from the file, or rewrites the notes of the existing
  * draft; a draft needs no tag on GitHub. publish turns the draft into a release only when its tag is on GitHub and is
@@ -17,9 +18,10 @@
  *
  * push sends the current branch and the release tag to GitHub over HTTPS as the project's gh account
  * (`release.push`): the token goes to that one git call through an inline credential helper and the environment, git
- * config stays as it is, and `origin` may stay SSH. Plain refs only, never force (releaseCore buildPushArgs); it
- * refuses while the tag is missing, on GitHub already or not at HEAD (getPushRefusal). After the push it moves
- * `origin/<branch>` when `origin` is the same repository, so `git status` shows the branch up to date.
+ * config stays as it is, and `origin` may stay SSH. Never force, and full ref names only (`refs/heads/<branch>`,
+ * `refs/tags/<tag>`): a branch and a tag may share a name (releaseCore buildPushArgs). It refuses while the tag is
+ * missing, on GitHub already or not at HEAD (getPushRefusal). After the push it moves `origin/<branch>` when
+ * `origin` is the same repository, so `git status` shows the branch up to date.
  *
  * Why a wrapper: as in milestone.mjs, `gh api` stays denied and only releaseCore builds the API paths.
  */
@@ -30,6 +32,7 @@ import { parseArgs } from "node:util";
 import { run, runIfMain } from "./cli.mjs";
 import { loadConfig, parseRepoFromRemote } from "./config.mjs";
 import { ghEnv } from "./gh.mjs";
+import { readBranches } from "./milestone.mjs";
 import { buildApiArgs, findMilestone, isMilestoneTitle, PAGE_SIZE as MILESTONE_PAGE_SIZE } from "./milestoneCore.mjs";
 import {
     buildPushArgs, buildReleaseApiArgs, explainPushFailure, findRelease, findRemoteTag, getPreviousTag,
@@ -70,7 +73,7 @@ const createContext = (args) => {
             if (!milestone) throw new Error(`no milestone ${args.title}`);
             return { milestone, milestones };
         }
-        const milestone = pickReleaseMilestone(milestones);
+        const milestone = pickReleaseMilestone(milestones, readBranches(projectDir));
         if (!milestone) throw new Error("no release milestone: plan one with /gh-tasks:plan-version");
         return { milestone, milestones };
     };
@@ -94,7 +97,7 @@ const createContext = (args) => {
         const tag = getTagName(config.release.tag, milestone.title);
         const previousTag = getPreviousTag(config.release.tag, milestones, milestone.title);
         const localTag = tag && getLocalTag(tag);
-        const tagAtHead = localTag ? git(["rev-parse", `${tag}^{commit}`]) === git(["rev-parse", "HEAD"]) : null;
+        const tagAtHead = localTag ? git(["rev-parse", `refs/tags/${tag}^{commit}`]) === git(["rev-parse", "HEAD"]) : null;
         const remoteTag = tag && findRemoteTag(gh(buildReleaseApiArgs("tag", repo, { tag })), tag);
         const release = tag && config.release.githubRelease ? getRelease(tag) : null;
         return { milestone, tag, previousTag, localTag, tagAtHead, remoteTag, release };
@@ -114,15 +117,6 @@ const readNotes = (file) => {
 const requireGithubRelease = (config) => {
     if (!config.release.githubRelease) {
         throw new Error("GitHub Releases are off in .claude/gh-tasks/config.json (\"release.githubRelease\": false)");
-    }
-};
-
-// the branch HEAD is on; detached → null
-const getBranch = (git) => {
-    try {
-        return git(["symbolic-ref", "--quiet", "--short", "HEAD"]) || null;
-    } catch {
-        return null;
     }
 };
 
@@ -188,7 +182,7 @@ const commands = {
             throw new Error("the release push is off in .claude/gh-tasks/config.json (\"release.push\": false)");
         }
         if (args.title === undefined) throw new Error("--title vX.Y.Z is required");
-        const branch = getBranch(git);
+        const { branch } = readBranches(projectDir);
         const { tag, localTag, tagAtHead, remoteTag } = getState();
         const refusal = getPushRefusal({ branch, tag, localTag, tagAtHead, remoteTag });
         if (refusal) throw new Error(refusal);

@@ -1,9 +1,10 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    buildApiArgs, compareVersions, findMilestone, findSameVersion, formatIssue, formatLocalTime, getDueOn,
-    getLatestVersion, getMilestonePath, getMilestoneStatus, getNextMinor, getNextPatch, getOpenMilestones,
-    isMilestoneTitle, parseVersion, parseVersionOutput, splitCommand,
+    buildApiArgs, compareVersions, describeCurrent, findMilestone, findSameVersion, formatIssue, formatLocalTime,
+    getBranchName, getDueOn, getLatestVersion, getMilestoneBranch, getMilestonePath, getMilestoneStatus, getNextMinor,
+    getNextPatch, getNextVersion, getOpenMilestones, isMilestoneTitle, parseBranchRefs, parseVersion,
+    parseVersionOutput, pickCurrentMilestone, splitCommand,
 } from "../milestoneCore.mjs";
 
 const REPO = "owner/name";
@@ -69,6 +70,131 @@ describe("compareVersions / getLatestVersion / getNextPatch / getNextMinor", () 
         assert.equal(getNextMinor("v0.9.3"), "v0.10");
         assert.equal(getNextMinor("v1.2.0"), "v1.3");
         assert.equal(getNextMinor("v1.2"), "v1.3");
+    });
+});
+
+describe("getNextVersion", () => {
+    const closed = (title) => ({ title, state: "closed" });
+    const open = (title) => ({ title, state: "open" });
+
+    test("1. the highest closed milestone + 1, an open one above it is not the base", () => {
+        const milestones = [closed("v1.2.9"), closed("v1.3.0"), open("v1.4.0"), open("Backlog")];
+        assert.equal(getNextVersion(milestones, "patch"), "v1.3.1");
+        assert.equal(getNextVersion([closed("v1.3"), open("v2.0")], "minor"), "v1.4");
+    });
+
+    test("2. a version that already has a milestone is skipped, in either form", () => {
+        const milestones = [closed("v1.3.0"), open("v1.3.1"), open("v1.3.2"), open("v1.4.0")];
+        assert.equal(getNextVersion(milestones, "patch"), "v1.3.3");
+        assert.equal(getNextVersion([closed("v1.3.5"), open("v1.4.0"), open("v1.5")], "minor"), "v1.6");
+    });
+
+    test("3. no closed milestone → from the highest open one", () => {
+        assert.equal(getNextVersion([open("v0.1.0"), open("v0.2.0")], "patch"), "v0.2.1");
+        assert.equal(getNextVersion([open("v0.1.0")], "minor"), "v0.2");
+    });
+
+    test("4. no release milestone → null", () => {
+        assert.equal(getNextVersion([], "patch"), null);
+        assert.equal(getNextVersion([open("Backlog"), closed("Someday")], "minor"), null);
+    });
+});
+
+describe("getBranchName / parseBranchRefs / getMilestoneBranch", () => {
+    test("1. a full branch ref → its name, slashes kept", () => {
+        assert.equal(getBranchName("refs/heads/main"), "main");
+        assert.equal(getBranchName("refs/heads/release/2.1"), "release/2.1");
+    });
+
+    ["refs/tags/v1.4.0", "heads/v1.4.0", "main", "refs/heads/", "", undefined].forEach((ref, i) => {
+        test(`${i + 2}. not a branch ref: ${JSON.stringify(ref)}`, () => assert.equal(getBranchName(ref), null));
+    });
+
+    test("8. for-each-ref output → branch names, any line ending", () => {
+        assert.deepEqual(parseBranchRefs("refs/heads/main\r\nrefs/heads/v1.4.0\n"), ["main", "v1.4.0"]);
+        assert.deepEqual(parseBranchRefs(""), []);
+        assert.deepEqual(parseBranchRefs(undefined), []);
+    });
+
+    test("9. a milestone lives in the branch named exactly as its title", () => {
+        const branches = ["main", "v1.4.0", "release/v1.5.0"];
+        assert.equal(getMilestoneBranch({ title: "v1.4.0" }, branches), "v1.4.0");
+        assert.equal(getMilestoneBranch({ title: "v1.4" }, branches), null);
+        assert.equal(getMilestoneBranch({ title: "v1.5.0" }, branches), null);
+        assert.equal(getMilestoneBranch({ title: "v1.4.0" }, undefined), null);
+    });
+});
+
+describe("pickCurrentMilestone / describeCurrent", () => {
+    const milestone = (title, number, state = "open") => ({
+        title, number, state, html_url: `https://x/${number}`, open_issues: 2, closed_issues: 1,
+    });
+    const milestones = [
+        milestone("v1.5.0", 5),
+        milestone("v1.3.0", 1, "closed"),
+        milestone("v1.4.0", 4),
+        milestone("v1.3.1", 3),
+        milestone("v1.3.2", 6),
+        milestone("Backlog", 2),
+    ];
+    const branches = ["main", "v1.4.0", "v1.5.0", "feature/x"];
+    const pick = (list, branch, local = branches) => (
+        pickCurrentMilestone(list, { branch, branches: local })?.title ?? null
+    );
+
+    test("1. the open milestone bound to the current branch", () => {
+        assert.equal(pick(milestones, "v1.4.0"), "v1.4.0");
+        assert.equal(pick(milestones, "v1.5.0"), "v1.5.0");
+    });
+
+    test("2. else the lowest open one without a branch", () => {
+        assert.equal(pick(milestones, "main"), "v1.3.1");
+        assert.equal(pick(milestones, "feature/x"), "v1.3.1");
+        assert.equal(pick(milestones, null), "v1.3.1");
+    });
+
+    test("3. every open milestone lives in another branch → null", () => {
+        const inBranches = milestones.filter((m) => !["v1.3.1", "v1.3.2"].includes(m.title));
+        assert.equal(pick(inBranches, "main"), null);
+        assert.equal(pick(inBranches, null), null);
+    });
+
+    test("4. a branch named as a closed milestone binds nothing", () => {
+        assert.equal(pick(milestones, "v1.3.0", [...branches, "v1.3.0"]), "v1.3.1");
+    });
+
+    test("5. no branches known: the lowest open one; no open one → null", () => {
+        assert.equal(pickCurrentMilestone(milestones).title, "v1.3.1");
+        assert.equal(pickCurrentMilestone([milestone("v1.3.0", 1, "closed"), milestone("Backlog", 2)]), null);
+        assert.equal(pickCurrentMilestone([]), null);
+    });
+
+    test("6. the input order is kept", () => {
+        const titles = milestones.map((m) => m.title);
+        pickCurrentMilestone(milestones, { branch: "main", branches });
+        assert.deepEqual(milestones.map((m) => m.title), titles);
+    });
+
+    test("7. describeCurrent: the branch, the current milestone and the other open ones with their branches", () => {
+        assert.deepEqual(describeCurrent(milestones, { branch: "v1.4.0", branches }), {
+            branch: "v1.4.0",
+            milestone: {
+                title: "v1.4.0", number: 4, url: "https://x/4", openIssues: 2, closedIssues: 1, branch: "v1.4.0",
+            },
+            others: [
+                { title: "v1.3.1", number: 3, url: "https://x/3", openIssues: 2, closedIssues: 1, branch: null },
+                { title: "v1.3.2", number: 6, url: "https://x/6", openIssues: 2, closedIssues: 1, branch: null },
+                { title: "v1.5.0", number: 5, url: "https://x/5", openIssues: 2, closedIssues: 1, branch: "v1.5.0" },
+            ],
+        });
+    });
+
+    test("8. describeCurrent: none current → null, every open milestone in others", () => {
+        const described = describeCurrent([milestone("v1.4.0", 4)], { branch: null, branches: ["main", "v1.4.0"] });
+        assert.equal(described.branch, null);
+        assert.equal(described.milestone, null);
+        assert.deepEqual(described.others.map((m) => [m.title, m.branch]), [["v1.4.0", "v1.4.0"]]);
+        assert.deepEqual(describeCurrent([]), { branch: null, milestone: null, others: [] });
     });
 });
 

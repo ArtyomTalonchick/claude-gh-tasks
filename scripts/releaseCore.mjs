@@ -2,10 +2,10 @@
  * Pure release mechanics for `release.mjs`. This is the only place that builds a `gh api` call for releases and tags:
  * the paths are `repos/<repo>/releases[/<id>]` and `repos/<repo>/git/matching-refs/tags/<tag>`, each with a fixed
  * method, so the script can be allowed while `gh api` itself stays denied. There is no delete on purpose. The push of
- * the release is built here too: the branch and the tag, plain refs over HTTPS.
+ * the release is built here too: the branch and the tag by full ref name, over HTTPS.
  */
 import { isRepo } from "./config.mjs";
-import { compareVersions, getOpenMilestones, isMilestoneTitle, parseVersion } from "./milestoneCore.mjs";
+import { compareVersions, isMilestoneTitle, parseVersion, pickCurrentMilestone } from "./milestoneCore.mjs";
 
 // A tag name as the config can build it: no slashes, no "..", no leading dot or hyphen
 const TAG_PATTERN = /^(?![.-])(?!.*\.\.)[A-Za-z0-9._-]+$/;
@@ -66,28 +66,29 @@ export const getReleaseState = (release) => {
 /** `matching-refs` output → the object the tag points to on GitHub; the API matches by prefix, so v1.2 ≠ v1.2.0 */
 export const findRemoteTag = (refs, tag) => refs.find((ref) => ref.ref === `refs/tags/${tag}`)?.object?.sha ?? null;
 
-/**
- * The milestone a release run works on: the open release milestone, else the highest closed one (a release that
- * was not finished yet); none → null
- */
-export const pickReleaseMilestone = (milestones) => {
-    const [open] = getOpenMilestones(milestones);
-    if (open) return open;
-    return milestones
-        .filter((milestone) => milestone.state === "closed" && isMilestoneTitle(milestone.title))
-        .sort((a, b) => compareVersions(a.title, b.title))
-        .at(-1) ?? null;
-};
+const getClosedMilestones = (milestones) => milestones
+    .filter((milestone) => milestone.state === "closed" && isMilestoneTitle(milestone.title))
+    .sort((a, b) => compareVersions(a.title, b.title));
 
 /**
- * The tag of the release before `title`: the highest release milestone below it, open or closed (`v1.3` is `1.3.0`);
- * the first release or no tag in the config → null. The tag is derived from the title, so it may not exist in git.
+ * The milestone a release run works on when no title is given: the current milestone (milestoneCore
+ * pickCurrentMilestone), else the highest closed one (a release that was not finished yet); none → null
+ * @param {object[]} milestones
+ * @param {{ branch?: string | null, branches?: string[] }} [git] the current branch and all local branches
+ */
+export const pickReleaseMilestone = (milestones, git) => (
+    pickCurrentMilestone(milestones, git) ?? getClosedMilestones(milestones).at(-1) ?? null
+);
+
+/**
+ * The tag of the release before `title`: the highest closed release milestone below it (`v1.3` is `1.3.0`) — an
+ * open one is not released yet; the first release or no tag in the config → null. The tag is derived from the title,
+ * so it may not exist in git.
  */
 export const getPreviousTag = (template, milestones, title) => {
     if (template === false) return null;
-    const previous = milestones
-        .filter((milestone) => isMilestoneTitle(milestone.title) && compareVersions(milestone.title, title) < 0)
-        .sort((a, b) => compareVersions(a.title, b.title))
+    const previous = getClosedMilestones(milestones)
+        .filter((milestone) => compareVersions(milestone.title, title) < 0)
         .at(-1);
     return previous ? getTagName(template, previous.title) : null;
 };
@@ -107,7 +108,8 @@ const PUSH_CREDENTIAL_HELPER = "!f() { test \"$1\" = get && echo username=x-acce
 
 /**
  * Arguments for `git push` of the release over HTTPS: plain refs only — no force, no deletes, no refspecs — so a push
- * can only fast-forward what GitHub already has.
+ * can only fast-forward what GitHub already has. The refs are full names (`refs/heads/…`, `refs/tags/…`): a branch
+ * and a tag may share a name, and a short name would match both.
  * @param {string} repo
  * @param {{ branch: string, tag: string | null }} refs
  */
@@ -117,7 +119,7 @@ export const buildPushArgs = (repo, { branch, tag }) => {
     if (tag !== null && !isTagName(tag)) throw new Error(`not a tag name: ${JSON.stringify(tag)}`);
     return [
         "-c", "credential.helper=", "-c", `credential.helper=${PUSH_CREDENTIAL_HELPER}`,
-        "push", `https://github.com/${repo}.git`, branch, ...(tag ? [tag] : []),
+        "push", `https://github.com/${repo}.git`, `refs/heads/${branch}`, ...(tag ? [`refs/tags/${tag}`] : []),
     ];
 };
 
