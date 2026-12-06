@@ -8,6 +8,10 @@
   takes it by default. `next-version` counts from the highest closed milestone and skips versions that have a
   milestone; `previousTag` is the tag of the highest closed milestone below; `release.mjs push` and the tag lookups
   use full ref names, so a branch and a tag may share a name.
+- `/gh-tasks:plan-version [auto] [vX.Y.Z] [branch]` plans any milestone: without a title the current one, or the next
+  version when there is none; with a title that milestone, new or open, next to the other open ones, whose issues
+  it leaves alone and shows as planned elsewhere. `branch` creates a local branch named as the milestone from HEAD
+  and switches to it. Issues already closed without a milestone go only into the current milestone.
 
 ## 2.3.0 — 2026-11-08
 

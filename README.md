@@ -59,9 +59,14 @@ Claude Code to apply it. An update arrives only when the release's `version` is 
    when, Notes; the original text is kept in a collapsed block), sets type, priority and size, and proposes to
    close duplicates and pointless issues. It shows a table and waits for «ok»; `auto` writes the triaged issues
    without waiting. Closing always waits for your word. `prio:backlog` is set only by you.
-3. **`/gh-tasks:plan-version [auto]`** — milestones only. Picks the open issues for the next release, orders them,
-   writes the milestone description and assigns the issues after your «ok»; `auto` writes without waiting.
-   Untriaged candidates are triaged first.
+3. **`/gh-tasks:plan-version [auto] [vX.Y.Z] [branch]`** — milestones only. Picks the open issues for a release,
+   orders them, writes the milestone description and assigns the issues after your «ok»; `auto` writes without
+   waiting. Untriaged candidates are triaged first. Without a title it replans the current milestone, or plans the
+   next version when there is none. With a title it plans that milestone — a new one, or an open one — next to the
+   other open milestones, whose issues it leaves alone: a roadmap of several versions, a hotfix beside a big
+   release. `branch` creates a local git branch named as the milestone (`v1.4.0`) from HEAD and switches to it:
+   the milestone lives in that branch, and the current milestone is the one of the branch you are on, else the
+   lowest open one without a branch.
 4. **`/gh-tasks:next-task [plan] [auto] [loop] [#N | bug | feature | ops | wish]`** — takes the next issue: the
    first open one in the milestone description, otherwise by priority, type and age. It marks the issue
    `status:in-progress`, plans, writes the change, runs the `checks`, shows the diff and the commit message and
