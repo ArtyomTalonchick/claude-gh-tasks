@@ -69,7 +69,7 @@ Both words together close the current milestone (step 2) and release it without 
 - **Release.** The loop has ended with «No tasks left», `milestones` is on, there is a current milestone and
   `milestone.mjs show` lists no open issue in it:
   - the current milestone has no branch of its own — the run is in the branch it is released from → follow `${CLAUDE_PLUGIN_ROOT}/skills/release/SKILL.md` with
-    `auto`, in the same turn; with `release.push` it pushes the release commit and the tag;
+    `auto` and the title of the current milestone, in the same turn; with `release.push` it pushes the release commit and the tag;
   - it lives in the current branch → no release: a milestone branch is released from the base branch. The report
     says how: `git switch <base>`, then `/gh-tasks:release <title>` (base branch not found → «from the branch
     the releases are made from»).

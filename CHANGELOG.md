@@ -18,6 +18,13 @@
   open milestone in another branch it says which are open and where. In a milestone branch it says when the base
   branch has commits the branch lacks, and `auto loop` closes the tasks without releasing: the report says how to
   release from the base branch.
+- `/gh-tasks:release [auto] [vX.Y.Z]` releases the current milestone or the one given by title, so a hotfix
+  milestone is released while a higher one stays open. A milestone that lives in a branch is released by its title
+  from another branch: an unmerged branch is merged with `git merge --no-ff` after «ok» (`auto`: at once), a
+  conflict aborts the merge and the run stops; in the milestone's own branch the run stops and names the branch to
+  switch to. After the tag the merged local branch is deleted (`git branch -d`). With every open milestone in
+  another branch a run without a title lists them instead of picking one. `release.mjs status` reports the
+  current branch, the milestone's branch and `branchState`.
 
 ## 2.3.0 — 2026-11-08
 

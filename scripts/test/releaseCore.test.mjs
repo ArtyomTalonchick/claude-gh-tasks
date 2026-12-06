@@ -1,9 +1,9 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    buildPushArgs, buildReleaseApiArgs, explainPushFailure, findRelease, findRemoteTag, getPreviousTag,
-    getPublishRefusal, getPushRefusal, getReleaseState, getTagName, isBranchName, isTagName, pickReleaseMilestone,
-    PUSH_TOKEN_VARIABLE,
+    buildPushArgs, buildReleaseApiArgs, explainPushFailure, findRelease, findRemoteTag, getBranchState,
+    getPreviousTag, getPublishRefusal, getPushRefusal, getReleaseState, getTagName, isBranchName, isTagName,
+    pickReleaseMilestone, PUSH_TOKEN_VARIABLE,
 } from "../releaseCore.mjs";
 
 const REPO = "owner/name";
@@ -158,6 +158,27 @@ describe("pickReleaseMilestone", () => {
         const milestones = [{ title: "v1.3.0", state: "closed" }, { title: "v1.4.0", state: "open" }];
         const picked = pickReleaseMilestone(milestones, { branch: "main", branches: ["main", "v1.4.0"] });
         assert.equal(picked.title, "v1.3.0");
+    });
+});
+
+describe("getBranchState", () => {
+    test("a milestone without a branch", () => {
+        assert.equal(getBranchState({ milestoneBranch: null, branch: "main", isMerged: false }), "none");
+        assert.equal(getBranchState({ milestoneBranch: null, branch: null, isMerged: true }), "none");
+    });
+
+    test("the milestone lives in the current branch", () => {
+        assert.equal(getBranchState({ milestoneBranch: "v1.4.0", branch: "v1.4.0", isMerged: true }), "current");
+        assert.equal(getBranchState({ milestoneBranch: "v1.4.0", branch: "v1.4.0", isMerged: false }), "current");
+    });
+
+    test("its branch against HEAD of another branch", () => {
+        assert.equal(getBranchState({ milestoneBranch: "v1.4.0", branch: "main", isMerged: true }), "merged");
+        assert.equal(getBranchState({ milestoneBranch: "v1.4.0", branch: "main", isMerged: false }), "unmerged");
+    });
+
+    test("a detached HEAD is not the milestone branch", () => {
+        assert.equal(getBranchState({ milestoneBranch: "v1.4.0", branch: null, isMerged: false }), "unmerged");
     });
 });
 

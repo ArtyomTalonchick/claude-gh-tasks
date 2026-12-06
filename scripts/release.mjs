@@ -10,7 +10,10 @@
  * to the current branch, else the lowest open one without a branch — else the highest closed one), its tag
  * (`release.tag` of the config), the local tag and whether it is at HEAD, the tag on GitHub, the GitHub Release
  * (none / draft / published), and the tag of the highest closed release milestone below it (releaseCore
- * getPreviousTag). The tags and the release are null when the config has no tag or no GitHub Releases.
+ * getPreviousTag). The tags and the release are null when the config has no tag or no GitHub Releases. It also
+ * prints `branch` (the current branch, null when detached), `milestone.branch` (the local branch named as the
+ * title, or null) and `branchState`: "none", "current" (the milestone lives in the current branch), "merged" (its
+ * branch is an ancestor of HEAD) or "unmerged" (releaseCore getBranchState).
  *
  * draft creates the draft release of the tag with the notes from the file, or rewrites the notes of the existing
  * draft; a draft needs no tag on GitHub. publish turns the draft into a release only when its tag is on GitHub and is
@@ -33,10 +36,12 @@ import { run, runIfMain } from "./cli.mjs";
 import { loadConfig, parseRepoFromRemote } from "./config.mjs";
 import { ghEnv } from "./gh.mjs";
 import { readBranches } from "./milestone.mjs";
-import { buildApiArgs, findMilestone, isMilestoneTitle, PAGE_SIZE as MILESTONE_PAGE_SIZE } from "./milestoneCore.mjs";
 import {
-    buildPushArgs, buildReleaseApiArgs, explainPushFailure, findRelease, findRemoteTag, getPreviousTag,
-    getPublishRefusal, getPushRefusal, getReleaseState, getTagName, PAGE_SIZE, pickReleaseMilestone,
+    buildApiArgs, findMilestone, getMilestoneBranch, isMilestoneTitle, PAGE_SIZE as MILESTONE_PAGE_SIZE,
+} from "./milestoneCore.mjs";
+import {
+    buildPushArgs, buildReleaseApiArgs, explainPushFailure, findRelease, findRemoteTag, getBranchState,
+    getPreviousTag, getPublishRefusal, getPushRefusal, getReleaseState, getTagName, PAGE_SIZE, pickReleaseMilestone,
     PUSH_TOKEN_VARIABLE,
 } from "./releaseCore.mjs";
 
@@ -103,7 +108,23 @@ const createContext = (args) => {
         return { milestone, tag, previousTag, localTag, tagAtHead, remoteTag, release };
     };
 
-    return { config, repo, env, gh, git, projectDir, getState };
+    // the branch of the milestone — the local branch named as its title — and where it stands against HEAD
+    const getBranch = (milestone) => {
+        const { branch, branches } = readBranches(projectDir);
+        const milestoneBranch = getMilestoneBranch(milestone, branches);
+        let isMerged = false;
+        if (milestoneBranch && milestoneBranch !== branch) {
+            try {
+                git(["merge-base", "--is-ancestor", `refs/heads/${milestoneBranch}`, "HEAD"]);
+                isMerged = true;
+            } catch {
+                // exit 1: the branch has commits HEAD lacks
+            }
+        }
+        return { branch, milestoneBranch, branchState: getBranchState({ milestoneBranch, branch, isMerged }) };
+    };
+
+    return { config, repo, env, gh, git, projectDir, getState, getBranch };
 };
 
 const readNotes = (file) => {
@@ -129,16 +150,20 @@ const isOriginRepo = (git, repo) => {
 };
 
 const commands = {
-    status: ({ config, getState }) => {
+    status: ({ config, getState, getBranch }) => {
         const { milestone, tag, previousTag, localTag, tagAtHead, remoteTag, release } = getState();
+        const { branch, milestoneBranch, branchState } = getBranch(milestone);
         console.log(JSON.stringify({
+            branch,
             milestone: {
                 title: milestone.title,
                 state: milestone.state,
                 url: milestone.html_url,
                 openIssues: milestone.open_issues,
                 closedIssues: milestone.closed_issues,
+                branch: milestoneBranch,
             },
+            branchState,
             tag,
             previousTag,
             localTag,

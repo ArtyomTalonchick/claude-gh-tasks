@@ -1,8 +1,8 @@
 ---
 name: release
-description: Release the open milestone — settle its open issues, run the project's release steps, commit, tag, draft the GitHub Release, push the branch and the tag (release.push), run the project's ship steps, publish once the tag is on GitHub and close the milestone. Without release.push re-run after your push to continue. Run by the user as /gh-tasks:release [auto]; needs milestones on in the gh-tasks config.
+description: Release a milestone — the current one, or the one given by title; a milestone that lives in a git branch of its own is merged into the branch it is released from. Settle its open issues, run the project's release steps, commit, tag, draft the GitHub Release, push the branch and the tag (release.push), run the project's ship steps, publish once the tag is on GitHub and close the milestone. Without release.push re-run after your push to continue. Run by the user as /gh-tasks:release [auto] [vX.Y.Z]; needs milestones on in the gh-tasks config.
 disable-model-invocation: true
-argument-hint: "[auto]"
+argument-hint: "[auto] [vX.Y.Z]"
 allowed-tools: >-
   Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/config.mjs" *)
   Bash(node "${CLAUDE_PLUGIN_ROOT}/scripts/milestone.mjs" *)
@@ -16,14 +16,21 @@ allowed-tools: >-
   Bash(git diff *) PowerShell(git diff *)
   Bash(git log *) PowerShell(git log *)
   Bash(git tag *) PowerShell(git tag *)
+  Bash(git symbolic-ref *) PowerShell(git symbolic-ref *)
+  Bash(git branch *) PowerShell(git branch *)
+  Bash(git merge *) PowerShell(git merge *)
 ---
 
 # gh-tasks release
 
-Arguments: `$ARGUMENTS` — optional `auto`. Without it the release waits for the user's «ok» at the gate (step 5).
-With `auto` there is no gate: the run goes from the state to the report on its own. `auto` still asks what only the
-user knows (what to do with an open issue, a value a project step needs), never deletes, and pushes only with
-`release.push` (step 8), as the run without `auto` does.
+Arguments: `$ARGUMENTS` — any of `auto` and a milestone title (`vX.Y.Z` or `vX.Y`), in any order. Anything else →
+show the usage `release [auto] [vX.Y.Z]`, stop.
+
+- A title: release that milestone; without one, the current milestone (step 2).
+- `auto`: no gates. Without it the release waits for the user's «ok» before a merge (step 2) and at the gate
+  (step 5). With `auto` the run goes from the state to the report on its own. `auto` still asks what only the
+  user knows (what to do with an open issue, a value a project step needs), never deletes an issue, a tag or an
+  unmerged branch, and pushes only with `release.push` (step 8), as the run without `auto` does.
 
 Run the plugin scripts exactly as written, quotes included:
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/<name>.mjs" <command> --project "${CLAUDE_PROJECT_DIR}" …`. Every other GitHub
@@ -32,7 +39,13 @@ Talk to the user in their language; everything written to GitHub is in `config.l
 
 A release is resumable: every run reads where the release stands (step 2) and goes on from there. The tag reaches
 GitHub by `release.push`, a `## Ship` step or the user's push; without the first two a run ends at «push, then run
-`/gh-tasks:release` again».
+`/gh-tasks:release <title>` again». Every «run again» of this skill names the title: once the release is under way,
+another open milestone may be the current one.
+
+A milestone branch and the release tag may share a name (`v1.4.0`). Every git command here that takes a ref is
+written with the full name — `refs/heads/<title>`, `refs/tags/<tag>` — never the short one, which git reads as
+ambiguous while both exist. `git tag -a <tag>`, `git tag --list <tag>` and `git branch -d <title>` take a name of
+their own kind and stay as written.
 
 ## 1. Config and rules
 
@@ -47,13 +60,35 @@ names — e.g. «open issues stay in the milestone» replaces the question of st
 
 ## 2. State
 
-`node "${CLAUDE_PLUGIN_ROOT}/scripts/release.mjs" status --project "${CLAUDE_PROJECT_DIR}"` prints JSON: the
-milestone (the open release milestone, else the highest closed one), `tag` (null: the config has no tag),
-`previousTag` (the tag of the highest release milestone below this one, open or closed; null for the first release
-or without a tag — derived from the title, so it may not exist in git), `localTag`, `tagAtHead`, `remoteTag` (the
-tag on GitHub), `remoteTagIsLocal`, and `release.state` (`none`, `draft` or `published`; `release` is null without
-GitHub Releases). The version is the milestone title without the leading `v`, always `X.Y.Z`: `v1.3` is `1.3.0`.
-Pick the stage:
+### The milestone
+
+- **A title** → that milestone, whichever branch it lives in and whether it is the current one or not: a hotfix
+  milestone below an open one, a milestone that lives in a branch, a milestone above the current one. The title is
+  matched exactly; the script's «no milestone <title>» → show it, stop (`milestone.mjs list` prints the titles).
+- **No title** → `node "${CLAUDE_PLUGIN_ROOT}/scripts/milestone.mjs" current --project "${CLAUDE_PROJECT_DIR}"`
+  prints JSON: `branch` (the current branch, null on a detached HEAD), `milestone` (the current milestone or null)
+  and `others` (the other open release milestones); a milestone is
+  `{ title, number, url, openIssues, closedIssues, branch }`, `branch` being the local branch named as its title —
+  the milestone lives there — or null. The **current milestone** is the open milestone of the current branch, else
+  the lowest open one without a branch.
+  - There is one → its title is the title of this run; the other open milestones stay open.
+  - None → `release.mjs status` without `--title` (below) takes the highest closed milestone: a release that may
+    not be finished. Its stage is Ship or Publish → go on with it. Otherwise — it is done, or the script says «no
+    release milestone» — and `others` is not empty: every open milestone lives in another branch. One line per
+    milestone: its title, its branch, its open issues; then «None of them is released without its title: run
+    `/gh-tasks:release <title>` in the branch the release is made from», stop. `others` empty → the Done message
+    below, or «No release milestone — plan one with `/gh-tasks:plan-version`», stop.
+
+### Where the release stands
+
+`node "${CLAUDE_PLUGIN_ROOT}/scripts/release.mjs" status --project "${CLAUDE_PROJECT_DIR}" --title <title>` prints
+JSON: `branch` (the current branch, null on a detached HEAD), the milestone with its `state` and its `branch` (the
+local branch named as its title, or null), `branchState` (below), `tag` (null: the config has no tag),
+`previousTag` (the tag of the previous release: the highest closed release milestone below this one — an open one
+below is not released yet; null for the first release or without a tag — derived from the title, so it may not
+exist in git), `localTag`, `tagAtHead`, `remoteTag` (the tag on GitHub), `remoteTagIsLocal`, and `release.state`
+(`none`, `draft` or `published`; `release` is null without GitHub Releases). The version is the milestone title
+without the leading `v`, always `X.Y.Z`: `v1.3` is `1.3.0`. Pick the stage:
 
 - **Done** — the milestone is closed, and with `githubRelease` the release is published (or `publishedBy: "ci"`) →
   «vX.Y.Z is released» with the links, «nothing to do — plan the next one with `/gh-tasks:plan-version`», stop.
@@ -61,7 +96,7 @@ Pick the stage:
   before the tag or the GitHub Release was on → «vX.Y.Z was released before tags were on», «plan the next one with
   `/gh-tasks:plan-version`», stop.
 - **Prepare** — the milestone is open and the tag is not made yet (`localTag` and `remoteTag` null), or the config
-  has no tag → step 3.
+  has no tag → the branch of the milestone (below), then step 3.
 - **Ship** — the tag exists locally and is not on GitHub (`remoteTag` null) → step 8.
 - **Publish** — the tag is on GitHub → step 9; an unticked release step of the issues (step 3) left by an earlier
   run → step 8.3 first. `remoteTagIsLocal: false` → «The tag on GitHub is not the local
@@ -69,10 +104,50 @@ Pick the stage:
   milestone still open, the CI may still be at work: say so before step 10.
 
 A local tag that is not at HEAD (`tagAtHead: false`) is not moved: say how many commits came after it
-(`git log --oneline <tag>..HEAD`) — they are not in this release — and go on from the tag.
+(`git log --oneline refs/tags/<tag>..HEAD`) — they are not in this release — and go on from the tag.
 
-Before the prepare stage: `git status --short` is not empty → show it, «Commit or stash these changes first: the
-release commit holds only the release steps», stop.
+Before the prepare stage: `branch` is null → «HEAD is not on a branch: check out the branch the release is made
+from», stop. `git status --short` is not empty → show it, «Commit or stash these changes first: the release commit
+holds only the release steps», stop.
+
+### The branch of the milestone
+
+A milestone that lives in a branch of its own is released from another branch — the one the run is in — and its
+branch is taken in there first. `branchState`:
+
+- `none` — the milestone has no branch: it is released from the current branch as it is.
+- `current` — the milestone lives in the current branch: a release is never made there, in any stage but Done. Say
+  «`<title>` lives in this branch: switch to the branch you release from (`git switch <base>`) and run
+  `/gh-tasks:release <title>`», stop; no base branch found → without the `git switch` hint.
+- `merged` — the branch is an ancestor of HEAD, so everything in it is in the current branch already; a branch
+  with no commits of its own counts too. Nothing to merge; the branch is deleted in step 6.4. A run that starts at
+  the ship or the publish stage does step 6.4 first.
+- `unmerged` — the branch has commits the current branch lacks. Prepare stage → merge it (below). Ship or publish
+  stage → those commits came after the release was made and are not in it: leave the branch and say so in the
+  report.
+
+The **base branch** — the one a milestone branch is cut from and released from — is found with local git only,
+never a command that reaches the remote. Candidates in order: the repository's default branch
+(`git symbolic-ref --short refs/remotes/origin/HEAD` prints `origin/<name>`; a failure means it is not known),
+`main`, `master`. The base branch is the first candidate that `git branch --list <name>` prints — a local branch —
+and that is not the current branch.
+
+**Merge**, with a clean tree only (above):
+
+1. Show the commits that come in (`git log --oneline HEAD..refs/heads/<title>`), the branch they go into and the
+   merge commit message. Wait for the user's «ok»; anything else → nothing is merged, stop. `auto` → no wait: the
+   show becomes part of the report.
+2. `git merge --no-ff -m "<message>" refs/heads/<title>`. The message follows `config.commit` as every commit of
+   the project does: one line in its format, a type of its list that fits housekeeping, the subject saying that
+   `<title>` is merged — `chore: merge v1.4.0` in the default format. `commit.trailers: false` → exactly one `-m`,
+   no trailers, no AI mentions.
+3. The merge stops on conflicts → `git merge --abort`, then «`<title>` does not merge cleanly into `<branch>`:
+   merge the base branch into the milestone branch and resolve there — `git switch <title>`, `git merge <branch>`
+   — then switch back and run `/gh-tasks:release <title>` again», stop. Never resolve a conflict here, and never
+   pass a strategy option to get the merge through. Any other failure → show git's message, stop: there is no
+   merge to abort.
+
+A run after an interrupted one finds the branch `merged` and goes on from there.
 
 ## 3. Open issues
 
@@ -124,14 +199,16 @@ for this release only, ticked or not. A run that starts at the ship or the publi
 
 One message with:
 
-- the version, the tag (or «no tag») and the milestone link;
+- the version, the tag (or «no tag») and the milestone link; a milestone that has a branch: the merge made in
+  step 2, or «already merged». A lower open milestone without a branch → name it: it stays open, and what is
+  committed for it in this branch ships with this release;
 - the issues of the release, one line each, and what step 3 did with the others;
 - the files (`git status --short`) and a short summary of the diff, or «no release commit»;
 - the commit message, following `config.commit` and `## Release`;
 - the notes, in full, with `githubRelease`. Notes taken from the changelog section are shown once, headed with
   where the text goes — «`CHANGELOG.md`, section X.Y.Z, and the GitHub Release notes» — and the changelog section
   is not shown again in the diff summary; the links that follow it go to the notes only;
-- what follows: the tag, the draft, the push (`release.push`: the branch and the tag, to the repository), the
+- what follows: the tag, the local branch of the milestone deleted (step 6.4), the draft, the push (`release.push`: the branch and the tag, to the repository), the
   `## Ship` steps or «push is yours», the release steps of the issues (step 3), each with its issue and with what
   it changes in `## Ship`, who publishes and closes the milestone.
 
@@ -145,6 +222,11 @@ the «ok». `auto` → no wait: the message becomes part of the report.
    `auto`, the run of the release is).
 2. A tag in the config → `git tag -a <tag> -m "<tag>"` on HEAD.
 3. The `## Release` steps that need the commit.
+4. The milestone has a branch and it is merged (`branchState: "merged"`, or merged in step 2) →
+   `git branch -d <title>`: from here on the name belongs to the tag alone. Never `-D`. Git refuses — a branch
+   with an upstream is kept until its commits are on the remote branch → show its message and go on: the
+   branch stays, the user deletes it, and the report says so. A remote branch is the user's: never deleted, never
+   pushed.
 
 ## 7. Draft
 
@@ -170,7 +252,7 @@ It creates the draft, or rewrites the notes of an existing one; a draft needs no
    unticked ones.
 
 Neither `release.push` nor `## Ship` steps → the push is the user's. Without a tag, go on to step 9. With a tag:
-say «Push the release commit and the tag (`<tag>`), then run `/gh-tasks:release` again», and stop here with a short
+say «Push the release commit and the tag (`<tag>`), then run `/gh-tasks:release <title>` again», and stop here with a short
 report (the commit, the tag, the draft link). Never push in any other way than `release.mjs push`.
 
 After the push and `## Ship`, with a tag, run `release.mjs status` again: the tag on GitHub → step 9; not yet → say
@@ -201,9 +283,12 @@ Follow `## After release`. Then collect the open checklists the release left: fo
 
 - The version, the release commit (`git log --oneline -1`) or «no release commit», the tag, the release link and
   its state, the milestone link and its state.
+- A milestone that had a branch: the merge commit or «already merged», and the local branch — deleted, or kept
+  with git's reason; its remote branch, if there is one, is the user's to delete.
 - The push (`release.push`), the `## Ship` steps, the release steps of the issues (by issue) and the
   `## After release` steps run, with their results; a release step left unticked, with its issue.
 - The open after-release checklists, by issue: they are checked after the deploy.
 - What is left to the user: the push (without `release.push` and ship steps, when the run stopped there),
-  anything a project step left. End with the next command: `/gh-tasks:release` when the run stopped before publishing, otherwise
+  anything a project step left. End with the next command: `/gh-tasks:release <title>` when the run stopped before publishing;
+  otherwise `/gh-tasks:next-task` when another milestone is open and is the current one here, else
   `/gh-tasks:plan-version`.

@@ -93,6 +93,18 @@ export const getPreviousTag = (template, milestones, title) => {
     return previous ? getTagName(template, previous.title) : null;
 };
 
+/**
+ * Where the branch of a milestone stands for a release made from the current branch: "none" — the milestone has no
+ * branch; "current" — it lives in the current branch, and a release is never made there; "merged" — its branch is
+ * an ancestor of HEAD (a branch with no commits of its own is one too); "unmerged" — it has commits HEAD lacks.
+ * @param {{ milestoneBranch: string | null, branch: string | null, isMerged: boolean }} state
+ */
+export const getBranchState = ({ milestoneBranch, branch, isMerged }) => {
+    if (!milestoneBranch) return "none";
+    if (milestoneBranch === branch) return "current";
+    return isMerged ? "merged" : "unmerged";
+};
+
 // A branch name as `git push` takes it: segments of ref-safe characters, no leading dot or hyphen, no ".."
 const BRANCH_PATTERN = /^(?![.-])(?!.*\.\.)(?!.*\/[.-])[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 

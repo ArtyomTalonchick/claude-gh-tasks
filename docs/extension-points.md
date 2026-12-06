@@ -171,7 +171,7 @@ the notes another way.
 
 How the release leaves the machine. With `release.push` the plugin pushes the branch and the tag first, and these
 steps run after it (a deploy trigger, a notification); a project with a push of its own keeps `release.push` off
-and pushes here. Neither → the user pushes the release commit and the tag, then runs `/gh-tasks:release` again,
+and pushes here. Neither → the user pushes the release commit and the tag, then runs `/gh-tasks:release <title>` again,
 which publishes the draft once the tag is on GitHub.
 
 Only steps every release runs belong here. A step one release needs (a deploy in another order, a one-time

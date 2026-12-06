@@ -87,15 +87,20 @@ Claude Code to apply it. An update arrives only when the release's `version` is 
    - Checks still failing after 3 fix attempts → it stops and leaves the change uncommitted.
 5. **`/gh-tasks:commit [#N]`** — commits the current change in the project's format, staging the task's files by
    explicit paths, only after you approve this exact commit. `next-task` commits only through it.
-6. **`/gh-tasks:release [auto]`** — milestones only, run by you. Releases the open milestone: an issue still in
-   progress stops it; each other open issue is removed from the milestone or closed, as you say. It runs the
+6. **`/gh-tasks:release [auto] [vX.Y.Z]`** — milestones only, run by you. Releases the current milestone, or the
+   one given by title: a hotfix milestone in `main` is released while a higher one stays open. A milestone that
+   lives in a branch is released by its title from the branch you release from (`/gh-tasks:release v1.4.0` in
+   `main`; in its own branch the run stops and says so): a branch not merged yet is merged with
+   `git merge --no-ff` after your «ok» — a conflict aborts the merge, and you resolve it in the milestone branch —
+   and the merged local branch is deleted once the tag exists, so the tag name is unambiguous; a remote branch is
+   yours. An issue still in progress stops the release; each other open issue is removed from the milestone or closed, as you say. It runs the
    release steps of `rules.md → ## Release` (checks, version bump, changelog), writes the GitHub Release notes
    (by default the `CHANGELOG.md` section of the version, so the changelog and the release say the same, else the
    issues by type; then the compare and milestone links), shows the version, the issues, the diff, the commit message and the notes, and after your «ok» commits, tags
    (`release.tag`) and creates a draft GitHub Release (`release.githubRelease`). Then the release leaves the
    machine: with `release.push` it pushes the branch and the tag over HTTPS as the project's gh account, then the
    `## Ship` steps run (a deploy); without it the `## Ship` steps push, or you push the commit and the tag and run
-   `/gh-tasks:release` again. Steps only this release needs come from its issues — the «Release steps» section
+   `/gh-tasks:release <title>` again. Steps only this release needs come from its issues — the «Release steps» section
    (`<!-- gh-tasks:release-steps -->`) that `next-task` writes — and run after `## Ship`, or in its place when they
    say so; each is ticked in the issue once it ran. Once
    the tag is on GitHub it publishes the draft and closes the milestone — unless `publishedBy` is `ci`, then your
