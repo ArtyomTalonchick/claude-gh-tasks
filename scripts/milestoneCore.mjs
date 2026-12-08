@@ -5,21 +5,71 @@
  */
 import { isRepo } from "./config.mjs";
 
-// A milestone is named as the version it releases: vX.Y.Z, or vX.Y for vX.Y.0
-export const MILESTONE_TITLE_PATTERN = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?$/;
+/*
+ * A milestone is named as the version it releases: vX.Y.Z, vX.Y for vX.Y.0, or vX.Y.Z-<label> for a pre-release of
+ * vX.Y.Z. The label is in semver form: dot-separated identifiers of letters, digits and hyphens, a numeric one
+ * without a leading zero. vX.Y-<label> is not a milestone title.
+ */
+export const MILESTONE_TITLE_PATTERN = new RegExp(
+    String.raw`^v(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*)`
+    + String.raw`(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?)?$`,
+);
+
+/** The title forms, for messages */
+export const MILESTONE_TITLE_FORMS = "vX.Y, vX.Y.Z or vX.Y.Z-<label>";
 
 export const isMilestoneTitle = (title) => typeof title === "string" && MILESTONE_TITLE_PATTERN.test(title);
 
-/** "v1.2.3" → [1, 2, 3]; "v1.2" → [1, 2, 0]; anything else → null */
+/** "v1.2.3" → [1, 2, 3]; "v1.2" → [1, 2, 0]; "v1.2.3-rc.1" → [1, 2, 3]; anything else → null */
 export const parseVersion = (title) => {
     const match = typeof title === "string" ? title.match(MILESTONE_TITLE_PATTERN) : null;
-    return match ? match.slice(1).map((part) => Number(part ?? 0)) : null;
+    return match ? match.slice(1, 4).map((part) => Number(part ?? 0)) : null;
 };
 
+/** "v1.2.3-rc.1" → "rc.1"; a title without a label, or not a milestone title → null */
+export const getLabel = (title) => (
+    typeof title === "string" ? title.match(MILESTONE_TITLE_PATTERN)?.[4] ?? null : null
+);
+
+/** The version of a title, as the manifest and `{version}` of `release.tag` take it: "v1.3" → "1.3.0",
+ * "v0.5.0-plugin" → "0.5.0-plugin"; not a milestone title → null */
+export const getVersionString = (title) => {
+    const version = parseVersion(title);
+    if (!version) return null;
+    const label = getLabel(title);
+    return `${version.join(".")}${label === null ? "" : `-${label}`}`;
+};
+
+const isNumeric = (identifier) => /^\d+$/.test(identifier);
+
+// Semver order of two labels, identifier by identifier: numeric ones numerically (no leading zeros, so the longer is
+// higher) and below alphanumeric ones, alphanumeric ones in ASCII order; all earlier equal → the longer set is higher
+const compareLabels = (a, b) => {
+    const [left, right] = [a.split("."), b.split(".")];
+    for (let i = 0; i < Math.min(left.length, right.length); i += 1) {
+        const [x, y] = [left[i], right[i]];
+        if (x !== y) {
+            if (isNumeric(x) && isNumeric(y) && x.length !== y.length) return x.length - y.length;
+            if (isNumeric(x) !== isNumeric(y)) return isNumeric(x) ? -1 : 1;
+            return x < y ? -1 : 1;
+        }
+    }
+    return left.length - right.length;
+};
+
+/** Semver order: by X.Y.Z; a version with a label is below the same version without one; two labels by semver */
 export const compareVersions = (a, b) => {
     const [left, right] = [parseVersion(a), parseVersion(b)];
-    return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+    const byNumbers = left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+    if (byNumbers) return byNumbers;
+    const [leftLabel, rightLabel] = [getLabel(a), getLabel(b)];
+    if (leftLabel === rightLabel) return 0;
+    if (leftLabel === null) return 1;
+    if (rightLabel === null) return -1;
+    return compareLabels(leftLabel, rightLabel);
 };
+
+export const hasLabel = (title) => getLabel(title) !== null;
 
 /** The highest version among the titles (other titles are ignored); none → null */
 export const getLatestVersion = (titles) => (titles ?? [])
@@ -27,6 +77,7 @@ export const getLatestVersion = (titles) => (titles ?? [])
     .sort(compareVersions)
     .at(-1) ?? null;
 
+// The next version steps from X.Y.Z; a label is dropped
 export const getNextPatch = (version) => {
     const [major, minor, patch] = parseVersion(version);
     return `v${major}.${minor}.${patch + 1}`;
@@ -70,12 +121,13 @@ export const buildApiArgs = (method, repo, { number, page = 1, hasPayload = fals
 
 export const findMilestone = (milestones, title) => milestones.find((milestone) => milestone.title === title);
 
-/** The release milestone of the same version in either form: v1.2 and v1.2.0 are one version */
+/** The release milestone of the same version in either form: v1.2 and v1.2.0 are one version, v1.2.0-rc another */
 export const findSameVersion = (milestones, title) => milestones.find((milestone) => (
     isMilestoneTitle(milestone.title) && compareVersions(milestone.title, title) === 0
 ));
 
-// Open release milestones; a milestone not named vX.Y or vX.Y.Z belongs to someone else and is ignored
+// Open release milestones; a milestone not named as a version (MILESTONE_TITLE_PATTERN) belongs to someone else
+// and is ignored
 export const getOpenMilestones = (milestones) => milestones
     .filter((milestone) => milestone.state === "open" && isMilestoneTitle(milestone.title));
 
@@ -137,9 +189,17 @@ export const describeCurrent = (milestones, { branch = null, branches = [] } = {
     };
 };
 
+// The title of the version without its label: vX.Y by "minor" when the patch is 0, else vX.Y.Z
+const getReleaseTitle = (title, scheme) => {
+    const [major, minor, patch] = parseVersion(title);
+    return scheme === "minor" && patch === 0 ? `v${major}.${minor}` : `v${major}.${minor}.${patch}`;
+};
+
 /**
  * The next version by scheme "patch" (vX.Y.Z) or "minor" (vX.Y): the highest closed release milestone + 1, skipping
  * versions that already have a milestone; no closed one → from the highest open one; no release milestone → null.
+ * A milestone with a label does not release its version: a base with a label gives the version itself
+ * (v0.5.0-plugin → v0.5.0, or v0.5 by "minor"), or the step after it when that version has a milestone.
  */
 export const getNextVersion = (milestones, scheme) => {
     const releases = milestones.filter((milestone) => isMilestoneTitle(milestone.title));
@@ -147,7 +207,7 @@ export const getNextVersion = (milestones, scheme) => {
     const base = getLatestVersion((closed.length ? closed : releases).map((milestone) => milestone.title));
     if (!base) return null;
     const step = scheme === "minor" ? getNextMinor : getNextPatch;
-    let next = step(base);
+    let next = hasLabel(base) ? getReleaseTitle(base, scheme) : step(base);
     while (findSameVersion(releases, next)) next = step(next);
     return next;
 };
@@ -224,11 +284,13 @@ export const splitCommand = (command) => {
     return tokens;
 };
 
-/** The first stdout line of `version.command` must be the version */
+/** The first stdout line of `version.command` must be the version as a milestone title, a label allowed */
 export const parseVersionOutput = (stdout) => {
     const line = (stdout ?? "").split(/\r?\n/)[0].trim();
     if (!isMilestoneTitle(line)) {
-        throw new Error(`version.command must print vX.Y or vX.Y.Z on its first line, got ${JSON.stringify(line)}`);
+        throw new Error(
+            `version.command must print ${MILESTONE_TITLE_FORMS} on its first line, got ${JSON.stringify(line)}`,
+        );
     }
     return line;
 };

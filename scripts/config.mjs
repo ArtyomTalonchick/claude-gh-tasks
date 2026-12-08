@@ -43,7 +43,7 @@ const LOGIN_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
 export const isLogin = (value) => typeof value === "string" && LOGIN_PATTERN.test(value);
 
-// The release tag: one {version} (X.Y.Z) with ref-safe characters around it, e.g. "v{version}"
+// The release tag: one {version} (X.Y.Z or X.Y.Z-<label>) with ref-safe characters around it, e.g. "v{version}"
 const TAG_TEMPLATE_PATTERN = /^[A-Za-z0-9._-]*\{version\}[A-Za-z0-9._-]*$/;
 
 /** A tag template, or false for releases without a tag */

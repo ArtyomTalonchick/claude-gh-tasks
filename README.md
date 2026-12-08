@@ -66,7 +66,9 @@ Claude Code to apply it. An update arrives only when the release's `version` is 
    other open milestones, whose issues it leaves alone: a roadmap of several versions, a hotfix beside a big
    release. `branch` creates a local git branch named as the milestone (`v1.4.0`) from HEAD and switches to it:
    the milestone lives in that branch, and the current milestone is the one of the branch you are on, else the
-   lowest open one without a branch.
+   lowest open one without a branch. A milestone is titled `vX.Y.Z`, `vX.Y` (= `vX.Y.0`) or `vX.Y.Z-<label>`:
+   a pre-release of `vX.Y.Z` (label in semver form, e.g. `v0.5.0-plugin`), so one version can ship in two steps.
+   It comes before its version and does not release it: after `v0.5.0-plugin` the next version is still `v0.5.0`.
 4. **`/gh-tasks:next-task [plan] [auto] [loop] [#N | bug | feature | ops | wish]`** — takes the next issue: the
    first open one in the description of the current milestone — the one of the branch you are on, else the lowest
    open one without a branch — then that milestone's other issues, then the issues without a milestone by
@@ -97,7 +99,8 @@ Claude Code to apply it. An update arrives only when the release's `version` is 
    release steps of `rules.md → ## Release` (checks, version bump, changelog), writes the GitHub Release notes
    (by default the `CHANGELOG.md` section of the version, so the changelog and the release say the same, else the
    issues by type; then the compare and milestone links), shows the version, the issues, the diff, the commit message and the notes, and after your «ok» commits, tags
-   (`release.tag`) and creates a draft GitHub Release (`release.githubRelease`). Then the release leaves the
+   (`release.tag`) and creates a draft GitHub Release (`release.githubRelease`) — a pre-release for a title with a
+   label, whose version and tag keep it (`0.5.0-plugin`, `v0.5.0-plugin`). Then the release leaves the
    machine: with `release.push` it pushes the branch and the tag over HTTPS as the project's gh account, then the
    `## Ship` steps run (a deploy); without it the `## Ship` steps push, or you push the commit and the tag and run
    `/gh-tasks:release <title>` again. Steps only this release needs come from its issues — the «Release steps» section
@@ -124,7 +127,7 @@ write.
 | `checks` | commands run before a change is shown, e.g. `["npm run lint", "npm test"]` | `[]` |
 | `commit` | `format`, `example`, `types` and `trailers` of commit messages | `type(scope): subject`, no trailers |
 | `issueTemplate.extraLines` | extra lines of the issue body template, e.g. «Who is affected» | `[]` |
-| `release.tag` | the release tag, `{version}` being `X.Y.Z`; `false` — no tag | `v{version}` |
+| `release.tag` | the release tag, `{version}` being `X.Y.Z`, or `X.Y.Z-<label>` for a pre-release; `false` — no tag | `v{version}` |
 | `release.githubRelease` | draft a GitHub Release with notes and publish it once the tag is on GitHub | `false` |
 | `release.publishedBy` | `skill`, or `ci` when the project's CI publishes the release and closes the milestone | `skill` |
 | `release.push` | `release` pushes the current branch and the tag over HTTPS as the project's gh account, never force | `false` |

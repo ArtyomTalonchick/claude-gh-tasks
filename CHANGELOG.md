@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A milestone may be titled `vX.Y.Z-<label>` (semver label, e.g. `v0.5.0-plugin`): a pre-release of `vX.Y.Z`,
+  planned, worked and released as any other milestone, so one version can ship in two steps. It sorts before its
+  version, may exist next to it, and does not release it: `next-version` still proposes `vX.Y.Z` (`vX.Y` by
+  `minor`). The manifest version and `{version}` of `release.tag` keep the label, and the GitHub Release is a
+  pre-release. `version.command` may print a label too; `vX.Y-<label>` is not a milestone title.
+
 ## 2.4.0 — 2026-12-06
 
 - Several release milestones can be open at once, and a milestone lives in a git branch of its own when a local

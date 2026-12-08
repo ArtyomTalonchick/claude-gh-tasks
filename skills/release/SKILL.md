@@ -23,7 +23,7 @@ allowed-tools: >-
 
 # gh-tasks release
 
-Arguments: `$ARGUMENTS` — any of `auto` and a milestone title (`vX.Y.Z` or `vX.Y`), in any order. Anything else →
+Arguments: `$ARGUMENTS` — any of `auto` and a milestone title (`vX.Y.Z`, `vX.Y` or `vX.Y.Z-<label>`), in any order. Anything else →
 show the usage `release [auto] [vX.Y.Z]`, stop.
 
 - A title: release that milestone; without one, the current milestone (step 2).
@@ -82,14 +82,17 @@ names — e.g. «open issues stay in the milestone» replaces the question of st
 ### Where the release stands
 
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/release.mjs" status --project "${CLAUDE_PROJECT_DIR}" --title <title>` prints
-JSON: `branch` (the current branch, null on a detached HEAD), the milestone with its `state` and its `branch` (the
-local branch named as its title, or null), `branchState` (below), `tag` (null: the config has no tag),
-`previousTag` (the tag of the previous release: the highest closed release milestone below this one — an open one
-below is not released yet; null for the first release or without a tag — derived from the title, so it may not
-exist in git), `localTag`, `tagAtHead`, `remoteTag` (the tag on GitHub), `remoteTagIsLocal`, `emptyRepo` (true: the
+JSON: `branch` (the current branch, null on a detached HEAD), `version`, `prerelease`, the milestone with its
+`state` and its `branch` (the local branch named as its title, or null), `branchState` (below), `tag` (null: the
+config has no tag), `previousTag` (the tag of the previous release: the highest closed release milestone below
+this one — an open one below is not released yet; null for the first release or without a tag — derived from the
+title, so it may not exist in git), `localTag`, `tagAtHead`, `remoteTag` (the tag on GitHub), `remoteTagIsLocal`, `emptyRepo` (true: the
 repository has no commits on GitHub yet, so `remoteTag` is null and `release.state` is `none`), and `release.state`
-(`none`, `draft` or `published`; `release` is null without GitHub Releases). The version is the milestone title
-without the leading `v`, always `X.Y.Z`: `v1.3` is `1.3.0`. Pick the stage:
+(`none`, `draft` or `published`; `release` is null without GitHub Releases). `version` is the milestone title
+without the leading `v`, always `X.Y.Z`: `v1.3` is `1.3.0`; a title with a label keeps it: `v0.5.0-plugin` is
+`0.5.0-plugin`, its tag `v0.5.0-plugin` by `v{version}`. Such a milestone is a pre-release of `X.Y.Z` (`prerelease`
+true): it is released as any other, before the version itself, and its GitHub Release is a pre-release. Pick the
+stage:
 
 - **Done** — the milestone is closed, and with `githubRelease` the release is published (or `publishedBy: "ci"`) →
   «vX.Y.Z is released» with the links, «nothing to do — plan the next one with `/gh-tasks:plan-version`», stop.
@@ -182,7 +185,7 @@ for this release only, ticked or not. A run that starts at the ship or the publi
 2. With `githubRelease`, write the notes in `config.language` to a file in the scratchpad (`release-<tag>.md`),
    following `## Release notes`. Without it, the default:
    - the changelog section of the version, when `CHANGELOG.md` in the project root has one: the first `## `
-     heading that holds the version `X.Y.Z` (`## 1.3.0 — 2026-11-08`, `## [1.3.0] - 2026-11-08`, `## v1.3.0`) —
+     heading that holds the version, label included (`## 1.3.0 — 2026-11-08`, `## [1.3.0] - 2026-11-08`, `## v1.3.0`) —
      the `## Release` steps of 4.1 wrote it — and every line after it up to the next `## ` heading or the end of the
      file. The notes take its lines as they are, without the heading: the section and the notes are one text. A
      section with no lines counts as none;
@@ -200,7 +203,7 @@ for this release only, ticked or not. A run that starts at the ship or the publi
 
 One message with:
 
-- the version, the tag (or «no tag») and the milestone link; a milestone that has a branch: the merge made in
+- the version (with «pre-release» when it has a label), the tag (or «no tag») and the milestone link; a milestone that has a branch: the merge made in
   step 2, or «already merged». A lower open milestone without a branch → name it: it stays open, and what is
   committed for it in this branch ships with this release;
 - the issues of the release, one line each, and what step 3 did with the others;
@@ -233,7 +236,8 @@ the «ok». `auto` → no wait: the message becomes part of the report.
 
 With `githubRelease`:
 `node "${CLAUDE_PLUGIN_ROOT}/scripts/release.mjs" draft --project "${CLAUDE_PROJECT_DIR}" --title <title> --file <notes>`.
-It creates the draft, or rewrites the notes of an existing one; a draft needs no tag on GitHub. The draft is named
+It creates the draft, or rewrites the notes of an existing one — a pre-release when the title has a label, and
+`publish` keeps it one; a draft needs no tag on GitHub. The draft is named
 by the tag, and the script finds it by that name after the tag push, when GitHub shows it as `untagged-…`: never
 create a second draft or rename one by hand.
 

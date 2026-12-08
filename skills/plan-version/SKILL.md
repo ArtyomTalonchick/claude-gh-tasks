@@ -16,8 +16,8 @@ allowed-tools: >-
 
 # gh-tasks plan-version
 
-Arguments: `$ARGUMENTS` — any of `auto`, a milestone title (`vX.Y.Z` or `vX.Y`) and the word `branch`, in any
-order. Anything else → show the usage `plan-version [auto] [vX.Y.Z] [branch]`, stop.
+Arguments: `$ARGUMENTS` — any of `auto`, a milestone title (`vX.Y.Z`, `vX.Y` or `vX.Y.Z-<label>`) and the word
+`branch`, in any order. Anything else → show the usage `plan-version [auto] [vX.Y.Z] [branch]`, stop.
 
 - `auto`: no gate (step 6).
 - A title: plan that milestone; without one, the current milestone or a new one (step 2).
@@ -52,12 +52,14 @@ The **target** is the milestone this run plans:
 - No title → the current milestone: **replan** it. None → a **new** one: the version is the first stdout line of
   `milestone.mjs next-version`, also when other milestones are open in branches of their own. Exit code 2 → no
   release milestone exists yet: ask the user for the first version, also under `auto`.
-- A title → it must match `vX.Y` or `vX.Y.Z`, else stop. An open milestone of that version (`v1.2` is `v1.2.0`),
-  current or not → **replan** it under its own title. A closed one (`milestone.mjs list`) → «`<title>` is released
+- A title → it must match `vX.Y`, `vX.Y.Z` or `vX.Y.Z-<label>` (a pre-release of `vX.Y.Z`, the label in semver
+  form: letters, digits, dots, hyphens; `vX.Y-<label>` is refused), else stop. An open milestone of that version
+  (`v1.2` is `v1.2.0`; `v1.2.0-rc` is another version), current or not → **replan** it under its own title. A closed one (`milestone.mjs list`) → «`<title>` is released
   and is not replanned», stop, also under `auto`. No milestone of that version → a **new** one with this title.
 
 Replan: `milestone.mjs show --title <it>` gives its description and issues; the version stays. A new milestone: the
-user may change the version at the gate; it must match `vX.Y` or `vX.Y.Z` and not exist yet in either form.
+user may change the version at the gate; it must match one of these forms and not exist yet in either form.
+`next-version` never proposes a label: a pre-release is planned by its title (`plan-version v0.5.0-plugin`).
 
 The branch of the target: for a replan the `branch` field; for a new milestone `git branch --list <version>`, which
 prints the name when a local branch is named so.

@@ -1,6 +1,6 @@
 /*
- * Milestones of the project tracker; a milestone is a release named vX.Y.Z, or vX.Y for vX.Y.0. The order of
- * tasks inside it lives in the milestone description, which `plan-version` writes.
+ * Milestones of the project tracker; a milestone is a release named vX.Y.Z, vX.Y for vX.Y.0, or vX.Y.Z-<label> for a
+ * pre-release of vX.Y.Z. The order of tasks inside it lives in the milestone description, which `plan-version` writes.
  *
  *   node scripts/milestone.mjs list         --project <dir>
  *   node scripts/milestone.mjs current      --project <dir>
@@ -24,10 +24,12 @@
  *
  * next-version prints the version on the first stdout line: the highest closed release milestone + 1 on patch as
  * vX.Y.Z (scheme "patch") or + 1 on minor as vX.Y (scheme "minor"), skipping versions that already have a
- * milestone; no closed milestone → from the highest open one; or the output of version.command. Exit 2: no release
- * milestone yet, ask the user for the first version.
+ * milestone; no closed milestone → from the highest open one; or the output of version.command. A closed milestone
+ * with a label does not release its version: after v0.5.0-plugin the next version is v0.5.0 (v0.5 by "minor").
+ * Exit 2: no release milestone yet, ask the user for the first version.
  *
- * v1.2 and v1.2.0 are one version: create refuses a version that already has a milestone in either form.
+ * v1.2 and v1.2.0 are one version: create refuses a version that already has a milestone in either form. v1.2.0-rc
+ * is another version, below v1.2.0.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -37,7 +39,8 @@ import { loadConfig } from "./config.mjs";
 import { ghEnv } from "./gh.mjs";
 import {
     buildApiArgs, describeCurrent, findMilestone, findSameVersion, formatIssue, getBranchName, getDueOn,
-    getMilestoneStatus, getNextVersion, isMilestoneTitle, PAGE_SIZE, parseBranchRefs, parseVersionOutput, splitCommand,
+    getMilestoneStatus, getNextVersion, isMilestoneTitle, MILESTONE_TITLE_FORMS, PAGE_SIZE, parseBranchRefs,
+    parseVersionOutput, splitCommand,
 } from "./milestoneCore.mjs";
 
 const EXIT_NO_VERSION = 2;
@@ -95,7 +98,9 @@ const createContext = (args) => {
 
     const requireTitle = () => {
         if (!args.title) throw new Error("--title vX.Y.Z is required");
-        if (!isMilestoneTitle(args.title)) throw new Error(`a milestone is named vX.Y or vX.Y.Z, got ${args.title}`);
+        if (!isMilestoneTitle(args.title)) {
+            throw new Error(`a milestone is named ${MILESTONE_TITLE_FORMS}, got ${args.title}`);
+        }
         return args.title;
     };
 
@@ -181,7 +186,7 @@ const commands = {
         }
         const next = getNextVersion(getMilestones(), config.version.scheme);
         if (!next) {
-            console.error("No vX.Y or vX.Y.Z milestone yet: ask the user for the first version.");
+            console.error(`No ${MILESTONE_TITLE_FORMS} milestone yet: ask the user for the first version.`);
             process.exit(EXIT_NO_VERSION);
         }
         console.log(next);

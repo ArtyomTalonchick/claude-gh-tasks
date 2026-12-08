@@ -60,7 +60,7 @@ the current value), so the user can reply «ok» or change single items:
 - **Version scheme** (only with milestones) — `patch` (next version = highest release milestone + 1 on patch,
   titled `vX.Y.Z`), `minor` (+ 1 on minor, titled `vX.Y`) or a project command that prints the next version on its
   first stdout line. The command runs without a shell from the project root; on Windows it must start with an
-  executable such as `node`, not `npm run`. Milestone titles are `vX.Y.Z` or `vX.Y` (= `vX.Y.0`). Propose `minor` when
+  executable such as `node`, not `npm run`. Milestone titles are `vX.Y.Z`, `vX.Y` (= `vX.Y.0`) or `vX.Y.Z-<label>` (a pre-release). Propose `minor` when
   `package.json` has a `version` or `git tag --list "v*.*.0"` shows release tags, else `patch`.
   With `minor`, the manifest version is a project step, proposed with the question and written to `rules.md` in
   step 5: under `## Commit` «Bump the patch: `npm version patch --no-git-tag-version`; its files go into the
@@ -68,7 +68,7 @@ the current value), so the user can reply «ok» or change single items:
   same steps without a command; the user names it or drops the step. A heading that already holds a version step
   keeps it and gets nothing.
 - **Release** (only with milestones) — what `/gh-tasks:release` makes besides closing the milestone:
-  - `tag` — the release tag, `{version}` being `X.Y.Z`: propose `v{version}` when `git tag --list "v*"` shows
+  - `tag` — the release tag, `{version}` being `X.Y.Z` (`X.Y.Z-<label>` for a pre-release): propose `v{version}` when `git tag --list "v*"` shows
     tags, the scheme is `minor` or the project root has `CHANGELOG.md`, else `false` (no tag);
   - `githubRelease` — draft a GitHub Release with notes and publish it once the tag is on GitHub; needs a tag.
     Propose `true` with a tag, so always when the project root has `CHANGELOG.md`; then say with the question that

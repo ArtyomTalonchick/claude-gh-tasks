@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import {
     buildPushArgs, buildReleaseApiArgs, explainPushFailure, findRelease, findRemoteTag, getBranchState,
     getDraftPayload, getDraftRefusal, getPreviousTag, getPublishPayload, getPublishRefusal, getPushRefusal,
-    getReleaseState, getTagName, isBranchName, isEmptyRepoError, isTagName, pickReleaseMilestone, PUSH_TOKEN_VARIABLE,
+    getReleaseState, getTagName, isBranchName, isEmptyRepoError, isPrerelease, isTagName, pickReleaseMilestone,
+    PUSH_TOKEN_VARIABLE,
 } from "../releaseCore.mjs";
+import { getNextVersion, isMilestoneTitle } from "../milestoneCore.mjs";
 
 const REPO = "owner/name";
 
@@ -13,6 +15,12 @@ describe("getTagName / isTagName", () => {
         assert.equal(getTagName("v{version}", "v1.3.9"), "v1.3.9");
         assert.equal(getTagName("v{version}", "v1.3"), "v1.3.0");
         assert.equal(getTagName("release-{version}", "v2.0.1"), "release-2.0.1");
+    });
+
+    test("1a. a label is kept", () => {
+        assert.equal(getTagName("v{version}", "v0.5.0-plugin"), "v0.5.0-plugin");
+        assert.equal(getTagName("release-{version}", "v1.0.0-rc.1"), "release-1.0.0-rc.1");
+        assert.ok(isTagName(getTagName("v{version}", "v1.0.0-x-y.0.7z.92")));
     });
 
     test("2. no tag → null", () => {
@@ -161,12 +169,30 @@ describe("findRelease / getReleaseState / findRemoteTag", () => {
 describe("getDraftPayload / getPublishPayload", () => {
     test("1. a draft is named by its tag and carries the tag, new or rewritten", () => {
         assert.deepEqual(getDraftPayload("v1.3.0", "notes"), {
-            tag_name: "v1.3.0", name: "v1.3.0", body: "notes", draft: true,
+            tag_name: "v1.3.0", name: "v1.3.0", body: "notes", draft: true, prerelease: false,
         });
     });
 
     test("2. publish restores the tag", () => {
-        assert.deepEqual(getPublishPayload("v1.3.0"), { tag_name: "v1.3.0", draft: false });
+        assert.deepEqual(getPublishPayload("v1.3.0"), { tag_name: "v1.3.0", draft: false, prerelease: false });
+    });
+
+    test("3. a milestone with a label is a pre-release, in the draft and at publish", () => {
+        assert.equal(isPrerelease("v0.5.0-plugin"), true);
+        assert.equal(isPrerelease("v0.5.0"), false);
+        assert.equal(isPrerelease("v0.5"), false);
+        assert.deepEqual(getDraftPayload("v0.5.0-plugin", "notes", true), {
+            tag_name: "v0.5.0-plugin", name: "v0.5.0-plugin", body: "notes", draft: true, prerelease: true,
+        });
+        assert.deepEqual(getPublishPayload("v0.5.0-plugin", true), {
+            tag_name: "v0.5.0-plugin", draft: false, prerelease: true,
+        });
+    });
+
+    test("4. the draft of a pre-release is found by its name after the tag push", () => {
+        const draft = { id: 3, draft: true, prerelease: true, name: "v0.5.0-plugin", tag_name: "untagged-1a2b" };
+        assert.equal(findRelease([draft], "v0.5.0-plugin"), draft);
+        assert.equal(findRelease([draft], "v0.5.0"), null);
     });
 });
 
@@ -203,6 +229,17 @@ describe("pickReleaseMilestone", () => {
         const branches = ["main", "v1.4.0"];
         assert.equal(pickReleaseMilestone(milestones, { branch: "main", branches }).title, "v1.3.1");
         assert.equal(pickReleaseMilestone(milestones, { branch: "v1.4.0", branches }).title, "v1.4.0");
+    });
+
+    test("4a. a milestone with a label is released before its version", () => {
+        const milestones = [
+            { title: "v0.4", state: "closed" },
+            { title: "v0.5", state: "open" },
+            { title: "v0.5.0-plugin", state: "open" },
+        ];
+        assert.equal(pickReleaseMilestone(milestones).title, "v0.5.0-plugin");
+        const released = [{ title: "v0.5.0-plugin", state: "closed" }, { title: "v0.5.0-beta", state: "closed" }];
+        assert.equal(pickReleaseMilestone(released).title, "v0.5.0-plugin");
     });
 
     test("5. every open milestone lives in another branch → the highest closed one", () => {
@@ -256,6 +293,17 @@ describe("getPreviousTag", () => {
     test("3. the same version in the other form is not the previous release", () => {
         const sameVersion = [{ title: "v2.0", state: "closed" }, { title: "v1.9.9", state: "closed" }];
         assert.equal(getPreviousTag("v{version}", sameVersion, "v2.0.0"), "v1.9.9");
+    });
+
+    test("3a. a closed milestone with a label is earlier than its version", () => {
+        const withLabel = [
+            { title: "v0.4", state: "closed" },
+            { title: "v0.5.0-plugin", state: "closed" },
+            { title: "v0.5", state: "open" },
+        ];
+        assert.equal(getPreviousTag("v{version}", withLabel, "v0.5"), "v0.5.0-plugin");
+        assert.equal(getPreviousTag("v{version}", withLabel, "v0.5.0-plugin"), "v0.4.0");
+        assert.equal(getPreviousTag("v{version}", withLabel, "v0.6"), "v0.5.0-plugin");
     });
 
     test("4. the tag follows release.tag", () => {
@@ -422,5 +470,26 @@ describe("explainPushFailure", () => {
     test("2. any other failure keeps git's message", () => {
         assert.equal(explainPushFailure("fatal: Authentication failed\n", "main"),
             "git push failed: fatal: Authentication failed");
+    });
+});
+
+describe("a pre-release between two versions, scheme minor", () => {
+    test("plan v0.5.0-plugin after v0.4, release it as a pre-release, then plan v0.5", () => {
+        const milestones = [{ title: "v0.4", state: "closed" }];
+        assert.equal(isMilestoneTitle("v0.5.0-plugin"), true);
+        assert.equal(isMilestoneTitle("v0.5-plugin"), false);
+        milestones.push({ title: "v0.5.0-plugin", state: "open" });
+
+        const picked = pickReleaseMilestone(milestones, { branch: "main", branches: ["main"] });
+        assert.equal(picked.title, "v0.5.0-plugin");
+        const tag = getTagName("v{version}", picked.title);
+        assert.equal(tag, "v0.5.0-plugin");
+        assert.equal(getPreviousTag("v{version}", milestones, picked.title), "v0.4.0");
+        assert.equal(getDraftPayload(tag, "notes", isPrerelease(picked.title)).prerelease, true);
+        assert.equal(getPublishPayload(tag, isPrerelease(picked.title)).prerelease, true);
+        picked.state = "closed";
+
+        assert.equal(getNextVersion(milestones, "minor"), "v0.5");
+        assert.equal(getNextVersion(milestones, "patch"), "v0.5.0");
     });
 });

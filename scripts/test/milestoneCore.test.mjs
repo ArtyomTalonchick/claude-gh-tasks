@@ -2,9 +2,9 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import {
     buildApiArgs, compareVersions, describeCurrent, findMilestone, findSameVersion, formatIssue, formatLocalTime,
-    getBranchName, getDueOn, getLatestVersion, getMilestoneBranch, getMilestonePath, getMilestoneStatus, getNextMinor,
-    getNextPatch, getNextVersion, getOpenMilestones, isMilestoneTitle, parseBranchRefs, parseVersion,
-    parseVersionOutput, pickCurrentMilestone, splitCommand,
+    getBranchName, getDueOn, getLabel, getLatestVersion, getMilestoneBranch, getMilestonePath, getMilestoneStatus,
+    getNextMinor, getNextPatch, getNextVersion, getOpenMilestones, getVersionString, isMilestoneTitle, parseBranchRefs,
+    parseVersion, parseVersionOutput, pickCurrentMilestone, splitCommand,
 } from "../milestoneCore.mjs";
 
 const REPO = "owner/name";
@@ -21,7 +21,20 @@ describe("isMilestoneTitle / parseVersion", () => {
         ["v1.3.", null],
         ["v01.3", null],
         ["v1.3.9.1", null],
-        ["v1.3.9-rc", null],
+        ["v1.3.9-rc", [1, 3, 9]],
+        ["v0.5.0-plugin", [0, 5, 0]],
+        ["v1.0.0-rc.1", [1, 0, 0]],
+        ["v1.0.0-x-y.0.7z.92", [1, 0, 0]],
+        ["v1.0.0-0alpha", [1, 0, 0]],
+        ["v0.5-plugin", null],
+        ["v1.0.0-", null],
+        ["v1.0.0-rc..1", null],
+        ["v1.0.0-rc.", null],
+        ["v1.0.0-.rc", null],
+        ["v1.0.0-rc.01", null],
+        ["v1.0.0-rc_1", null],
+        ["v1.0.0-rc/1", null],
+        ["v1.0.0+build", null],
         [" v1.3.9", null],
         ["v01.2.3", null],
         ["v1.2.03", null],
@@ -32,6 +45,24 @@ describe("isMilestoneTitle / parseVersion", () => {
             assert.deepEqual(parseVersion(title), expected);
             assert.equal(isMilestoneTitle(title), expected !== null);
         });
+    });
+});
+
+describe("getLabel / getVersionString", () => {
+    test("1. the label of vX.Y.Z-<label>", () => {
+        assert.equal(getLabel("v0.5.0-plugin"), "plugin");
+        assert.equal(getLabel("v1.0.0-rc.1"), "rc.1");
+        assert.equal(getLabel("v0.5.0"), null);
+        assert.equal(getLabel("v0.5"), null);
+        assert.equal(getLabel("v0.5-plugin"), null);
+        assert.equal(getLabel(undefined), null);
+    });
+
+    test("2. the version as the manifest takes it keeps the label", () => {
+        assert.equal(getVersionString("v0.5.0-plugin"), "0.5.0-plugin");
+        assert.equal(getVersionString("v1.3"), "1.3.0");
+        assert.equal(getVersionString("v1.3.9"), "1.3.9");
+        assert.equal(getVersionString("Backlog"), null);
     });
 });
 
@@ -48,10 +79,36 @@ describe("compareVersions / getLatestVersion / getNextPatch / getNextMinor", () 
         assert.ok(compareVersions("v1.10", "v1.9.9") > 0);
     });
 
+    test("2a. a label is below its version, and above the version before", () => {
+        assert.ok(compareVersions("v0.5.0-plugin", "v0.5.0") < 0);
+        assert.ok(compareVersions("v0.5.0-plugin", "v0.5") < 0);
+        assert.ok(compareVersions("v0.5", "v0.5.0-plugin") > 0);
+        assert.ok(compareVersions("v0.5.0-plugin", "v0.4.9") > 0);
+        assert.ok(compareVersions("v0.5.1-rc", "v0.5.0") > 0);
+        assert.equal(compareVersions("v0.5.0-plugin", "v0.5.0-plugin"), 0);
+    });
+
+    test("2b. two labels of one version in semver order", () => {
+        const ordered = [
+            "v1.0.0-alpha", "v1.0.0-alpha.1", "v1.0.0-alpha.beta", "v1.0.0-beta", "v1.0.0-beta.2",
+            "v1.0.0-beta.11", "v1.0.0-rc.1", "v1.0.0",
+        ];
+        for (let i = 0; i < ordered.length - 1; i += 1) {
+            assert.ok(compareVersions(ordered[i], ordered[i + 1]) < 0, `${ordered[i]} < ${ordered[i + 1]}`);
+            assert.ok(compareVersions(ordered[i + 1], ordered[i]) > 0, `${ordered[i + 1]} > ${ordered[i]}`);
+        }
+        assert.deepEqual([...ordered].reverse().sort(compareVersions), ordered);
+        assert.ok(compareVersions("v1.0.0-1", "v1.0.0-a") < 0);
+        assert.ok(compareVersions("v1.0.0-9", "v1.0.0-10") < 0);
+        assert.ok(compareVersions("v1.0.0-12345678901234567890", "v1.0.0-12345678901234567891") < 0);
+    });
+
     test("3. the highest version wins, other titles ignored", () => {
         assert.equal(getLatestVersion(["v0.1.0", "Backlog", "v0.10.0", "v0.9.3"]), "v0.10.0");
         assert.equal(getLatestVersion(["v1.2.0", "v1.3", "v1.2.5"]), "v1.3");
         assert.equal(getLatestVersion(["v1.3", "v1.3.1", "v1.2"]), "v1.3.1");
+        assert.equal(getLatestVersion(["v0.5.0-plugin", "v0.4"]), "v0.5.0-plugin");
+        assert.equal(getLatestVersion(["v0.5.0-plugin", "v0.5", "v0.5.0-beta"]), "v0.5");
     });
 
     test("4. no versions → null", () => {
@@ -97,6 +154,22 @@ describe("getNextVersion", () => {
     test("4. no release milestone → null", () => {
         assert.equal(getNextVersion([], "patch"), null);
         assert.equal(getNextVersion([open("Backlog"), closed("Someday")], "minor"), null);
+    });
+
+    test("5. a closed milestone with a label does not release its version", () => {
+        assert.equal(getNextVersion([closed("v0.4"), closed("v0.5.0-plugin")], "minor"), "v0.5");
+        assert.equal(getNextVersion([closed("v0.4.0"), closed("v0.5.0-plugin")], "patch"), "v0.5.0");
+        assert.equal(getNextVersion([closed("v0.4.3"), closed("v0.4.4-rc.1")], "minor"), "v0.4.4");
+    });
+
+    test("6. the version of a label with a milestone is skipped", () => {
+        assert.equal(getNextVersion([closed("v0.4"), closed("v0.5.0-plugin"), open("v0.5")], "minor"), "v0.6");
+        assert.equal(getNextVersion([closed("v0.4.0"), closed("v0.5.0-plugin"), open("v0.5.0")], "patch"), "v0.5.1");
+    });
+
+    test("7. an open milestone with a label does not take its version", () => {
+        assert.equal(getNextVersion([closed("v0.4"), open("v0.5.0-plugin")], "minor"), "v0.5");
+        assert.equal(getNextVersion([open("v0.5.0-plugin")], "patch"), "v0.5.0");
     });
 });
 
@@ -167,6 +240,11 @@ describe("pickCurrentMilestone / describeCurrent", () => {
         assert.equal(pickCurrentMilestone(milestones).title, "v1.3.1");
         assert.equal(pickCurrentMilestone([milestone("v1.3.0", 1, "closed"), milestone("Backlog", 2)]), null);
         assert.equal(pickCurrentMilestone([]), null);
+    });
+
+    test("5a. a milestone with a label comes before its version", () => {
+        const both = [milestone("v0.5", 9), milestone("v0.5.0-plugin", 8), milestone("v0.4", 7, "closed")];
+        assert.equal(pick(both, "main", ["main"]), "v0.5.0-plugin");
     });
 
     test("6. the input order is kept", () => {
@@ -279,6 +357,16 @@ describe("findMilestone / findSameVersion / getOpenMilestones", () => {
         assert.equal(findSameVersion(milestones, "v0.2.1"), undefined);
     });
 
+    test("2a. a label is another version: v0.5.0-plugin and v0.5 may both exist", () => {
+        const withLabel = [{ title: "v0.5.0-plugin", number: 7, state: "open" }];
+        assert.equal(findSameVersion(withLabel, "v0.5"), undefined);
+        assert.equal(findSameVersion(withLabel, "v0.5.0"), undefined);
+        assert.equal(findSameVersion(withLabel, "v0.5.0-beta"), undefined);
+        assert.equal(findSameVersion(withLabel, "v0.5.0-plugin").number, 7);
+        assert.equal(findSameVersion([{ title: "v0.5", number: 8 }], "v0.5.0-plugin"), undefined);
+        assert.deepEqual(getOpenMilestones(withLabel).map((m) => m.title), ["v0.5.0-plugin"]);
+    });
+
     test("3. open release milestones only, foreign titles ignored", () => {
         assert.deepEqual(getOpenMilestones(milestones).map((m) => m.title), ["v0.1.1", "v0.3"]);
     });
@@ -332,7 +420,11 @@ describe("parseVersionOutput", () => {
         assert.equal(parseVersionOutput("v1.4\n"), "v1.4");
     });
 
-    ["1.4.0", "", "Next: v1.4.0", "v1", undefined].forEach((stdout, i) => {
+    test("1a. a label is allowed", () => {
+        assert.equal(parseVersionOutput("v1.4.0-rc.1\nPatch +1 from v1.3.9\n"), "v1.4.0-rc.1");
+    });
+
+    ["1.4.0", "", "Next: v1.4.0", "v1", "v1.4-rc", undefined].forEach((stdout, i) => {
         test(`${i + 2}. refused: ${JSON.stringify(stdout)}`, () => {
             assert.throws(() => parseVersionOutput(stdout), /vX\.Y\.Z/);
         });

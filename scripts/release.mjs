@@ -7,7 +7,8 @@
  *   node scripts/release.mjs push    --project <dir> --title v1.3.9
  *
  * status prints JSON: the milestone of the release (the given title; else the current milestone — the open one bound
- * to the current branch, else the lowest open one without a branch — else the highest closed one), its tag
+ * to the current branch, else the lowest open one without a branch — else the highest closed one), its `version`
+ * (the title without `v`: X.Y.Z, X.Y.Z-<label> for vX.Y.Z-<label>), `prerelease` (the title has a label), its tag
  * (`release.tag` of the config), the local tag and whether it is at HEAD, the tag on GitHub, the GitHub Release
  * (none / draft / published), and the tag of the highest closed release milestone below it (releaseCore
  * getPreviousTag). The tags and the release are null when the config has no tag or no GitHub Releases. It also
@@ -18,11 +19,11 @@
  * repository has no commits, so the tag on GitHub and the release read as missing.
  *
  * draft creates the draft release of the tag with the notes from the file, or rewrites the notes of the existing
- * draft; a draft needs no tag on GitHub, but the repository needs a commit: on an empty one it refuses until the push
- * (releaseCore getDraftRefusal). publish turns the draft into a release only when its tag is on GitHub and is
- * the local tag (releaseCore getPublishRefusal). GitHub renames the tag of a draft to `untagged-…` once the tag is
- * pushed: the draft is then found by its name, which is the tag (releaseCore findRelease), and both draft and publish
- * write `tag_name` back.
+ * draft; a milestone with a label makes a pre-release, and publish keeps it one. A draft needs no tag on GitHub, but
+ * the repository needs a commit: on an empty one it refuses until the push (releaseCore getDraftRefusal). publish
+ * turns the draft into a release only when its tag is on GitHub and is the local tag (releaseCore getPublishRefusal).
+ * GitHub renames the tag of a draft to `untagged-…` once the tag is pushed: the draft is then found by its name, which
+ * is the tag (releaseCore findRelease), and both draft and publish write `tag_name` back.
  *
  * push sends the current branch and the release tag to GitHub over HTTPS as the project's gh account
  * (`release.push`): the token goes to that one git call through an inline credential helper and the environment, git
@@ -42,12 +43,13 @@ import { loadConfig, parseRepoFromRemote } from "./config.mjs";
 import { ghEnv } from "./gh.mjs";
 import { readBranches } from "./milestone.mjs";
 import {
-    buildApiArgs, findMilestone, getMilestoneBranch, isMilestoneTitle, PAGE_SIZE as MILESTONE_PAGE_SIZE,
+    buildApiArgs, findMilestone, getMilestoneBranch, getVersionString, isMilestoneTitle, MILESTONE_TITLE_FORMS,
+    PAGE_SIZE as MILESTONE_PAGE_SIZE,
 } from "./milestoneCore.mjs";
 import {
     buildPushArgs, buildReleaseApiArgs, explainPushFailure, findRelease, findRemoteTag, getBranchState,
     getDraftPayload, getDraftRefusal, getPreviousTag, getPublishPayload, getPublishRefusal, getPushRefusal,
-    getReleaseState, getTagName, isEmptyRepoError, PAGE_SIZE, pickReleaseMilestone, PUSH_TOKEN_VARIABLE,
+    getReleaseState, getTagName, isEmptyRepoError, isPrerelease, PAGE_SIZE, pickReleaseMilestone, PUSH_TOKEN_VARIABLE,
 } from "./releaseCore.mjs";
 
 // what a read gives instead of its data when the repository has no commits on GitHub
@@ -80,7 +82,7 @@ const createContext = (args) => {
         const milestones = getAllPages((page) => buildApiArgs("GET", repo, { page }), MILESTONE_PAGE_SIZE);
         if (args.title !== undefined) {
             if (!isMilestoneTitle(args.title)) {
-                throw new Error(`a milestone is named vX.Y or vX.Y.Z, got ${args.title}`);
+                throw new Error(`a milestone is named ${MILESTONE_TITLE_FORMS}, got ${args.title}`);
             }
             const milestone = findMilestone(milestones, args.title);
             if (!milestone) throw new Error(`no milestone ${args.title}`);
@@ -184,6 +186,8 @@ const commands = {
         const { branch, milestoneBranch, branchState } = getBranch(milestone);
         console.log(JSON.stringify({
             branch,
+            version: getVersionString(milestone.title),
+            prerelease: isPrerelease(milestone.title),
             milestone: {
                 title: milestone.title,
                 state: milestone.state,
@@ -212,25 +216,25 @@ const commands = {
         requireGithubRelease(config);
         if (args.title === undefined) throw new Error("--title vX.Y.Z is required");
         const notes = readNotes(args.file);
-        const { tag, release, emptyRepo } = getState();
+        const { milestone, tag, release, emptyRepo } = getState();
         const refusal = getDraftRefusal({ tag, release, emptyRepo });
         if (refusal) throw new Error(refusal);
         const apiArgs = release
             ? buildReleaseApiArgs("update", repo, { id: release.id, hasPayload: true })
             : buildReleaseApiArgs("create", repo, { hasPayload: true });
-        const saved = gh(apiArgs, getDraftPayload(tag, notes));
+        const saved = gh(apiArgs, getDraftPayload(tag, notes, isPrerelease(milestone.title)));
         console.log(`${release ? "draft updated" : "draft created"}: ${tag} — ${saved.html_url}`);
     },
 
     publish: ({ config, repo, gh, getState }, args) => {
         requireGithubRelease(config);
         if (args.title === undefined) throw new Error("--title vX.Y.Z is required");
-        const { tag, release, localTag, remoteTag } = getState();
+        const { milestone, tag, release, localTag, remoteTag } = getState();
         const refusal = getPublishRefusal({ tag, release, localTag, remoteTag });
         if (refusal) throw new Error(refusal);
         const published = gh(
             buildReleaseApiArgs("update", repo, { id: release.id, hasPayload: true }),
-            getPublishPayload(tag),
+            getPublishPayload(tag, isPrerelease(milestone.title)),
         );
         console.log(`published: ${tag} — ${published.html_url}`);
     },

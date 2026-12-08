@@ -6,20 +6,28 @@
  * without commits is recognised here (isEmptyRepoError).
  */
 import { isRepo } from "./config.mjs";
-import { compareVersions, isMilestoneTitle, parseVersion, pickCurrentMilestone } from "./milestoneCore.mjs";
+import {
+    compareVersions, getVersionString, hasLabel, isMilestoneTitle, MILESTONE_TITLE_FORMS, pickCurrentMilestone,
+} from "./milestoneCore.mjs";
 
 // A tag name as the config can build it: no slashes, no "..", no leading dot or hyphen
 const TAG_PATTERN = /^(?![.-])(?!.*\.\.)[A-Za-z0-9._-]+$/;
 
 export const isTagName = (tag) => typeof tag === "string" && TAG_PATTERN.test(tag);
 
-/** `release.tag` and a milestone title → the tag name: "v{version}" + "v1.3" → "v1.3.0"; no tag → null */
+/**
+ * `release.tag` and a milestone title → the tag name: "v{version}" + "v1.3" → "v1.3.0", + "v0.5.0-plugin" →
+ * "v0.5.0-plugin"; no tag → null
+ */
 export const getTagName = (template, title) => {
     if (template === false) return null;
-    const version = parseVersion(title);
-    if (!version) throw new Error(`a milestone is named vX.Y or vX.Y.Z, got ${title}`);
-    return template.replace("{version}", version.join("."));
+    const version = getVersionString(title);
+    if (!version) throw new Error(`a milestone is named ${MILESTONE_TITLE_FORMS}, got ${title}`);
+    return template.replace("{version}", version);
 };
+
+/** A milestone with a label (vX.Y.Z-<label>) is released as a GitHub pre-release */
+export const isPrerelease = (title) => hasLabel(title);
 
 export const PAGE_SIZE = 100;
 
@@ -75,11 +83,19 @@ export const findRelease = (releases, tag) => releases.find((release) => release
     ?? releases.filter((release) => isUnlinkedDraft(release, tag)).sort(compareNewestFirst)[0]
     ?? null;
 
-/** What `draft` writes, to a new draft and to an existing one alike: the name is the tag, and so is `tag_name` */
-export const getDraftPayload = (tag, notes) => ({ tag_name: tag, name: tag, body: notes, draft: true });
+/**
+ * What `draft` writes, to a new draft and to an existing one alike: the name is the tag, and so is `tag_name`;
+ * `prerelease` marks the release of a milestone with a label (isPrerelease)
+ */
+export const getDraftPayload = (tag, notes, prerelease = false) => ({
+    tag_name: tag, name: tag, body: notes, draft: true, prerelease,
+});
 
-/** What `publish` writes: the release goes out under the release tag, whatever `tag_name` the draft has by then */
-export const getPublishPayload = (tag) => ({ tag_name: tag, draft: false });
+/**
+ * What `publish` writes: the release goes out under the release tag, whatever `tag_name` the draft has by then, and
+ * as a pre-release or not by the milestone, whatever the draft says
+ */
+export const getPublishPayload = (tag, prerelease = false) => ({ tag_name: tag, draft: false, prerelease });
 
 export const getReleaseState = (release) => {
     if (!release) return "none";
