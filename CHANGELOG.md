@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.5.0 — 2026-12-08
+
 - A milestone may be titled `vX.Y.Z-<label>` (semver label, e.g. `v0.5.0-plugin`): a pre-release of `vX.Y.Z`,
   planned, worked and released as any other milestone, so one version can ship in two steps. It sorts before its
   version, may exist next to it, and does not release it: `next-version` still proposes `vX.Y.Z` (`vX.Y` by
